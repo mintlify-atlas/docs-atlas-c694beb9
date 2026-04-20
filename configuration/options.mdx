@@ -1,0 +1,780 @@
+---
+title: "ccache configuration options reference"
+description: "Complete reference for all ccache configuration options, their environment variable equivalents, default values, and usage guidance."
+---
+
+ccache exposes its behavior through a set of named configuration options. Each option can be set in a config file (`key = value`) or via its corresponding `CCACHE_*` environment variable. Options that accept a list of paths use `:` as the separator on non-Windows systems and `;` on Windows.
+
+## Cache storage
+
+<AccordionGroup>
+  <Accordion title="cache_dir (CCACHE_DIR)">
+    Specifies where ccache stores its cached compiler outputs.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_DIR` |
+    | **Type** | Path |
+    | **Default** | Platform-dependent (see below) |
+
+    **Default locations:**
+
+    - **Linux/macOS**: `$HOME/.ccache` if it exists, otherwise `$XDG_CACHE_HOME/ccache` if set, otherwise `$HOME/Library/Caches/ccache` (macOS) or `$HOME/.cache/ccache`
+    - **Windows**: `%USERPROFILE%\.ccache` if it exists, otherwise `%LOCALAPPDATA%\ccache`
+
+    ```text
+    cache_dir = /mnt/fast-ssd/ccache
+    ```
+
+    <Warning>
+    Previous ccache versions defaulted to `%APPDATA%\ccache` on Windows, which can cause large network file transfers in domain environments. Check for cache directories there and move them to `%LOCALAPPDATA%\ccache`.
+    </Warning>
+  </Accordion>
+
+  <Accordion title="max_size (CCACHE_MAXSIZE)">
+    Specifies the maximum total size of the cache. Use `0` for no limit.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_MAXSIZE` |
+    | **Type** | Size |
+    | **Default** | `5GiB` |
+
+    Accepted suffixes: `kB`, `MB`, `GB`, `TB` (decimal) and `KiB`, `MiB`, `GiB`, `TiB` (binary). The default suffix when none is specified is `GiB`.
+
+    ```text
+    max_size = 20GiB
+    ```
+  </Accordion>
+
+  <Accordion title="max_files (CCACHE_MAXFILES)">
+    Specifies the maximum number of files to keep in the cache. Use `0` for no limit.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_MAXFILES` |
+    | **Type** | Integer |
+    | **Default** | `0` (unlimited) |
+
+    ```text
+    max_files = 100000
+    ```
+  </Accordion>
+
+  <Accordion title="temporary_dir (CCACHE_TEMPDIR)">
+    Specifies where ccache writes temporary files during compilation.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_TEMPDIR` |
+    | **Type** | Path |
+    | **Default** | `$XDG_RUNTIME_DIR/ccache-tmp` if set and the directory exists, otherwise `<cache_dir>/tmp` |
+
+    ```text
+    temporary_dir = /tmp/ccache-tmp
+    ```
+
+    <Note>
+    Set this option if you use `read_only = true` and your cache directory is not writable — ccache needs a writable location for temporary files.
+    </Note>
+  </Accordion>
+
+  <Accordion title="umask (CCACHE_UMASK)">
+    Sets the umask for files and directories created in the cache directory. Specified as an octal integer. Useful when sharing a cache among multiple users.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_UMASK` |
+    | **Type** | Octal integer |
+    | **Default** | Not set |
+
+    ```text
+    umask = 002
+    ```
+  </Accordion>
+
+  <Accordion title="namespace (CCACHE_NAMESPACE)">
+    Adds a namespace string to the hash for each compilation. Cache entries in different namespaces are logically separate but share storage. You can selectively remove entries by namespace using `ccache --evict-namespace`.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_NAMESPACE` |
+    | **Type** | String |
+    | **Default** | Not set |
+
+    ```text
+    namespace = project-alpha
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Compiler identification
+
+<AccordionGroup>
+  <Accordion title="compiler (CCACHE_COMPILER)">
+    Forces a specific compiler name. When empty (the default), ccache determines the compiler from the command line.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_COMPILER` (also `CCACHE_CC`, deprecated) |
+    | **Type** | String |
+    | **Default** | Empty (auto-detect) |
+
+    ```text
+    compiler = /usr/local/bin/gcc-13
+    ```
+  </Accordion>
+
+  <Accordion title="compiler_check (CCACHE_COMPILERCHECK)">
+    Controls how ccache identifies the compiler to ensure cached results are accurate. Possible values:
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_COMPILERCHECK` |
+    | **Type** | String |
+    | **Default** | `mtime` |
+
+    | Value | Description |
+    |---|---|
+    | `mtime` | Hash the compiler's modification time and size. Fast. This is the default. |
+    | `content` | Hash the compiler binary's content. Slightly slower but handles compiler upgrades during bootstrapping. |
+    | `none` | Don't hash anything about the compiler. Only use this when you are certain compiler changes don't affect output. |
+    | `string:<value>` | Hash a fixed string (e.g. a compiler revision number). |
+    | `<command>` | Run a command and hash its stdout and stderr. Use `%compiler%` as a placeholder for the compiler path. Separate multiple commands with `;`. |
+
+    ```text
+    # Use compiler version output as the identifier
+    compiler_check = %compiler% --version
+    ```
+
+    ```text
+    # Combine machine and version
+    compiler_check = %compiler% -dumpmachine; %compiler% -dumpversion
+    ```
+  </Accordion>
+
+  <Accordion title="compiler_type (CCACHE_COMPILERTYPE)">
+    Forces a specific compiler type when the compiler has a non-standard name. By default, ccache guesses from the compiler name.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_COMPILERTYPE` |
+    | **Type** | Enum |
+    | **Default** | `auto` |
+
+    | Value | Description |
+    |---|---|
+    | `auto` | Auto-detect from compiler name (default) |
+    | `clang` | Clang-based compiler |
+    | `clang-cl` | clang-cl |
+    | `gcc` | GCC-based compiler |
+    | `icl` | Intel compiler on Windows |
+    | `icx` | Intel LLVM-based compiler |
+    | `icx-cl` | Intel LLVM-based MSVC-compatible compiler |
+    | `msvc` | Microsoft Visual C++ |
+    | `nvcc` | NVCC (CUDA) compiler |
+    | `other` | Any other compiler type |
+
+    ```text
+    compiler_type = clang
+    ```
+  </Accordion>
+
+  <Accordion title="path (CCACHE_PATH)">
+    Specifies a list of directories to search for the real compiler. When not set, ccache searches `PATH` for the first executable matching the compiler name that is not a symlink to ccache itself.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_PATH` |
+    | **Type** | Path list |
+    | **Default** | Not set |
+
+    ```text
+    path = /usr/lib/ccache:/usr/bin
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Compilation behavior
+
+<AccordionGroup>
+  <Accordion title="base_dir (CCACHE_BASEDIR)">
+    A list of absolute paths. When set, ccache rewrites absolute paths that start with one of these directories to relative paths before hashing. This enables cache sharing across compilations in different directories.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_BASEDIR` |
+    | **Type** | Path list |
+    | **Default** | Empty (no rewriting) |
+
+    ```text
+    base_dir = /home
+    ```
+
+    <Warning>
+    Avoid setting `base_dir = /` — this rewrites system header paths, which is usually counterproductive. Also note that rewritten absolute paths are not reproduced in dependency files, which can confuse tools like Make and Ninja.
+    </Warning>
+  </Accordion>
+
+  <Accordion title="absolute_paths_in_stderr (CCACHE_ABSSTDERR)">
+    When enabled, ccache rewrites relative paths in the compiler's stderr and stdout output to absolute paths. Useful when using `base_dir` with build systems (such as CMake with the "Unix Makefiles" generator) that run the compiler in a different working directory.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_ABSSTDERR` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    ```text
+    absolute_paths_in_stderr = true
+    ```
+  </Accordion>
+
+  <Accordion title="hash_dir (CCACHE_HASHDIR)">
+    When enabled, ccache includes the current working directory (CWD) in the compilation hash. This prevents incorrect debug info when the CWD is embedded in object files via `-g` and related flags.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_HASHDIR` / `CCACHE_NOHASHDIR` |
+    | **Type** | Boolean |
+    | **Default** | `true` |
+
+    Disable this to share cache hits across different build directories when debug info accuracy is not a concern. No effect when `-fdebug-prefix-map` or `-fdebug-compilation-dir` are used.
+
+    ```text
+    hash_dir = false
+    ```
+  </Accordion>
+
+  <Accordion title="ignore_options (CCACHE_IGNOREOPTIONS)">
+    A space-delimited list of compiler options that ccache excludes from the hash. Entries may end with `*` to match any suffix.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_IGNOREOPTIONS` |
+    | **Type** | String list |
+    | **Default** | Not set |
+
+    ```text
+    ignore_options = -fmessage-length=*
+    ```
+
+    Ignoring an option removes it from the hash entirely — ccache won't interpret it specially or include it in the cache key.
+  </Accordion>
+
+  <Accordion title="extra_files_to_hash (CCACHE_EXTRAFILES)">
+    A list of paths to additional files that ccache includes when computing the build hash. Use this to invalidate cached results when auxiliary files change.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_EXTRAFILES` |
+    | **Type** | Path list |
+    | **Default** | Not set |
+
+    ```text
+    extra_files_to_hash = /etc/compiler-flags.conf:/opt/toolchain/version.txt
+    ```
+  </Accordion>
+
+  <Accordion title="keep_comments_cpp (CCACHE_COMMENTS)">
+    When enabled, ccache preserves comments in preprocessor output rather than discarding them before hashing. Useful for `-Wdocumentation` checks.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_COMMENTS` / `CCACHE_NOCOMMENTS` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    ```text
+    keep_comments_cpp = true
+    ```
+  </Accordion>
+
+  <Accordion title="prefix_command (CCACHE_PREFIX)">
+    A space-delimited list of commands to prepend when ccache invokes the compiler. Commonly used with `distcc`.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_PREFIX` |
+    | **Type** | String |
+    | **Default** | Not set |
+
+    ```text
+    prefix_command = distcc
+    ```
+  </Accordion>
+
+  <Accordion title="prefix_command_cpp (CCACHE_PREFIX_CPP)">
+    A space-delimited list of commands to prepend when ccache invokes the preprocessor specifically.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_PREFIX_CPP` |
+    | **Type** | String |
+    | **Default** | Not set |
+
+    ```text
+    prefix_command_cpp = distcc-cpp-wrapper
+    ```
+  </Accordion>
+
+  <Accordion title="pch_external_checksum (CCACHE_PCH_EXTSUM)">
+    When enabled and ccache encounters a precompiled header file, it looks for a sidecar file with a `.sum` extension (e.g. `pre.h.gch.sum`) and hashes that instead of the PCH itself. This avoids the performance penalty of hashing large PCH files.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_PCH_EXTSUM` / `CCACHE_NOPCH_EXTSUM` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    ```text
+    pch_external_checksum = true
+    ```
+  </Accordion>
+
+  <Accordion title="ignore_headers_in_manifest (CCACHE_IGNOREHEADERS)">
+    A list of paths to files or directories that ccache excludes from the direct-mode manifest. Useful for headers that change frequently but don't affect compiled output.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_IGNOREHEADERS` |
+    | **Type** | Path list |
+    | **Default** | Not set |
+
+    ```text
+    ignore_headers_in_manifest = /usr/include/generated
+    ```
+
+    <Warning>
+    Excluding headers that actually affect compilation output will cause stale cache hits.
+    </Warning>
+  </Accordion>
+</AccordionGroup>
+
+## Performance
+
+<AccordionGroup>
+  <Accordion title="compression (CCACHE_COMPRESS)">
+    When enabled, ccache compresses data it stores in the cache using Zstandard. Compressed and uncompressed entries are both usable regardless of this setting.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_COMPRESS` / `CCACHE_NOCOMPRESS` |
+    | **Type** | Boolean |
+    | **Default** | `true` |
+
+    Compression is fast enough that there is little reason to disable it unless the cache is on a compressed filesystem. Compression is automatically disabled when `file_clone` or `hard_link` is enabled.
+
+    ```text
+    compression = false
+    ```
+  </Accordion>
+
+  <Accordion title="compression_level (CCACHE_COMPRESSLEVEL)">
+    Sets the Zstandard compression level. Only applies when `compression` is enabled.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_COMPRESSLEVEL` |
+    | **Type** | Integer |
+    | **Default** | `0` (ccache chooses level `1`) |
+
+    | Value | Behavior |
+    |---|---|
+    | `0` | ccache chooses a suitable level (currently `1`) |
+    | Positive (1–19) | Normal Zstandard levels. Lower = faster with less compression; higher = slower with better compression. |
+    | Negative | Zstandard "ultra-fast" levels, even faster than level 1 with lower compression ratio. |
+
+    ```text
+    compression_level = 5
+    ```
+
+    <Tip>
+    Use level 5 or lower for day-to-day builds. Higher levels are useful when recompressing the cache with `ccache --recompress`.
+    </Tip>
+  </Accordion>
+
+  <Accordion title="inode_cache (CCACHE_INODECACHE)">
+    When enabled, ccache caches source file hashes keyed by device, inode, and timestamps. This reduces repeated hashing of the same include files across compilations.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_INODECACHE` / `CCACHE_NOINODECACHE` |
+    | **Type** | Boolean |
+    | **Default** | `true` (non-Windows), `false` (Windows, experimental) |
+
+    Requires `temporary_dir` to be on a supported local filesystem type.
+
+    ```text
+    inode_cache = true
+    ```
+  </Accordion>
+
+  <Accordion title="file_clone (CCACHE_FILECLONE)">
+    When enabled, ccache uses copy-on-write (CoW) reflinks to store and retrieve cached results. `file_clone` takes priority over `hard_link`.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_FILECLONE` / `CCACHE_NOFILECLONE` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    Files stored via cloning cannot be compressed, so cache size will likely increase. On filesystems that don't support reflinks, ccache falls back to plain copying (or hard links if `hard_link` is also enabled).
+
+    ```text
+    file_clone = true
+    ```
+  </Accordion>
+
+  <Accordion title="hard_link (CCACHE_HARDLINK)">
+    When enabled, ccache uses hard links to store and retrieve cached object files instead of copying them.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_HARDLINK` / `CCACHE_NOHARDLINK` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    Files stored via hard links cannot be compressed, so cache size will likely increase.
+
+    <Warning>
+    Only enable `hard_link` if you understand these caveats:
+
+    - Modifying the output file also modifies the cached copy (they share content). ccache makes stored files read-only as a safeguard, but size-preserving modifications won't be detected.
+    - Some programs may fail if they don't expect two output files from different compilations to share an inode.
+    - Build tools that rely on modification times (like Make) can be confused if multiple users or build trees share a cache: hard-linking a file updates its mtime in all build trees simultaneously.
+    </Warning>
+
+    ```text
+    hard_link = true
+    ```
+  </Accordion>
+
+  <Accordion title="direct_mode (CCACHE_DIRECT)">
+    When enabled, ccache uses the direct mode, which hashes source files and their included headers directly instead of running the preprocessor first.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_DIRECT` / `CCACHE_NODIRECT` |
+    | **Type** | Boolean |
+    | **Default** | `true` |
+
+    ```text
+    direct_mode = true
+    ```
+  </Accordion>
+
+  <Accordion title="depend_mode (CCACHE_DEPEND)">
+    When enabled, ccache uses the depend mode for cache lookups.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_DEPEND` / `CCACHE_NODEPEND` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    ```text
+    depend_mode = true
+    ```
+  </Accordion>
+
+  <Accordion title="sloppiness (CCACHE_SLOPPINESS)">
+    Relaxes specific cache validation checks to increase hit rates in known-safe situations. Accepts a whitespace- or comma-separated list of values.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_SLOPPINESS` |
+    | **Type** | String list |
+    | **Default** | Not set |
+
+    | Value | Use case | Trade-off |
+    |---|---|---|
+    | `clang_index_store` | Xcode projects with varying index store paths | Index won't update correctly on cache hits |
+    | `file_stat_matches` | When content checking is too slow | May miss content changes with identical timestamps |
+    | `file_stat_matches_ctime` | When controlling timestamps manually | May miss some filesystem changes |
+    | `gcno_cwd` | Code coverage builds in different directories | Directory info in coverage files may be incorrect |
+    | `incbin` | Projects using `.incbin` assembly directives | Won't detect changes to included binary files |
+    | `include_file_ctime` | Build systems that modify timestamps frequently | May miss recent changes to source files |
+    | `include_file_mtime` | Build systems that modify timestamps frequently | May miss recent modifications |
+    | `ivfsoverlay` | Xcode projects mixing Objective-C and Swift | May not detect VFS-related changes |
+    | `locale` | Builds in environments with varying locale settings | Compiler messages may differ from cached output |
+    | `modules` | Clang builds using `-fmodules` | May not detect changes in module internal state |
+    | `pch_defines` | Projects with precompiled headers | May not detect some macro definition changes |
+    | `random_seed` | Builds with varying `-frandom-seed` values | Builds may not be fully reproducible |
+    | `system_headers` | Systems with frequently changing system headers | Won't detect system header changes (direct mode only; GCC-like compilers only) |
+    | `time_macros` | Code using `__DATE__`, `__TIME__`, `__TIMESTAMP__` | Time values in output will be from cached compilation |
+
+    ```text
+    sloppiness = include_file_mtime, system_headers
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Cache control
+
+<AccordionGroup>
+  <Accordion title="disable (CCACHE_DISABLE)">
+    When enabled, ccache calls the real compiler directly, bypassing the cache entirely.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_DISABLE` / `CCACHE_NODISABLE` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    You can also disable ccache for a specific source file by adding the string `ccache:disable` in a comment within the first 4096 bytes.
+
+    ```text
+    disable = true
+    ```
+  </Accordion>
+
+  <Accordion title="read_only (CCACHE_READONLY)">
+    When enabled, ccache reads from existing cache entries but does not write new results to any cache backend. Statistics counters are still updated unless `stats = false`.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_READONLY` / `CCACHE_NOREADONLY` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    If the cache directory is read-only, also set `temporary_dir` to a writable path, and consider setting `stats = false`.
+
+    ```text
+    read_only = true
+    ```
+  </Accordion>
+
+  <Accordion title="read_only_direct (CCACHE_READONLY_DIRECT)">
+    Like `read_only`, but only applies to direct-mode lookups. ccache will not fall back to preprocessor mode for cache reads.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_READONLY_DIRECT` / `CCACHE_NOREADONLY_DIRECT` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    ```text
+    read_only_direct = true
+    ```
+  </Accordion>
+
+  <Accordion title="recache (CCACHE_RECACHE)">
+    When enabled, ccache ignores existing cached results and always recompiles. New results are still written to the cache, potentially overwriting existing entries.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_RECACHE` / `CCACHE_NORECACHE` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    ```text
+    recache = true
+    ```
+  </Accordion>
+
+  <Accordion title="stats (CCACHE_STATS)">
+    When enabled, ccache updates statistics counters on each compilation. Disabling statistics also disables automatic cache cleanup.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_STATS` / `CCACHE_NOSTATS` |
+    | **Type** | Boolean |
+    | **Default** | `true` |
+
+    ```text
+    stats = false
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Remote storage
+
+<AccordionGroup>
+  <Accordion title="remote_storage (CCACHE_REMOTE_STORAGE)">
+    Specifies one or more remote storage backends (separated by whitespace) to query after checking the local cache. See the remote storage documentation for URL syntax and available backends.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_REMOTE_STORAGE` (also `CCACHE_SECONDARY_STORAGE`, deprecated) |
+    | **Type** | URL list |
+    | **Default** | Not set |
+
+    ```text
+    remote_storage = http://example.com/cache
+    ```
+
+    ```text
+    remote_storage =
+      file:///shared/nfs/one read-only
+      file:///shared/nfs/two
+    ```
+
+    Supported backends include `file://`, `http://`, and `redis://`.
+  </Accordion>
+
+  <Accordion title="remote_only (CCACHE_REMOTE_ONLY)">
+    When enabled, ccache skips the local cache entirely and only uses remote storage. Statistics counters are still kept in the local cache directory unless `stats = false`.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_REMOTE_ONLY` / `CCACHE_NOREMOTE_ONLY` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    ```text
+    remote_only = true
+    ```
+  </Accordion>
+
+  <Accordion title="reshare (CCACHE_RESHARE)">
+    When enabled, ccache writes results to remote storage even when the result was a local cache hit.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_RESHARE` / `CCACHE_NORESHARE` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    ```text
+    reshare = true
+    ```
+  </Accordion>
+
+  <Accordion title="safe_dirs (CCACHE_SAFE_DIRS)">
+    A list of trusted directories whose directory-specific `ccache.conf` files are allowed to set unsafe options (those affecting which commands run, which files are written, or which remote storage is used).
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_SAFE_DIRS` |
+    | **Type** | Path list |
+    | **Default** | Empty |
+
+    Path matching rules:
+    - `*` matches any directory
+    - An absolute path ending with `/*` matches any subdirectory at any depth
+    - An absolute path not ending in `/*` matches only that exact directory
+
+    ```text
+    safe_dirs = /home/alice/trusted-project/*
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Debugging and logging
+
+<AccordionGroup>
+  <Accordion title="debug (CCACHE_DEBUG)">
+    When enabled, ccache creates per-object debug files that help diagnose unexpected cache misses. Enabling debug mode slightly reduces performance.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_DEBUG` / `CCACHE_NODEBUG` |
+    | **Type** | Boolean |
+    | **Default** | `false` |
+
+    ```text
+    debug = true
+    ```
+  </Accordion>
+
+  <Accordion title="debug_dir (CCACHE_DEBUGDIR)">
+    Specifies where per-object debug files are written when `debug = true`. When empty, debug files are written next to the object file. When a directory is specified, debug files use full absolute paths within that directory.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_DEBUGDIR` |
+    | **Type** | Path |
+    | **Default** | Empty (next to the object file) |
+
+    For example, with `debug_dir = /example`, CWD `/home/user`, and output `build/output.o`, the debug log is written to `/example/home/user/build/output.o.ccache-log`.
+
+    ```text
+    debug_dir = /tmp/ccache-debug
+    ```
+  </Accordion>
+
+  <Accordion title="debug_level (CCACHE_DEBUGLEVEL)">
+    Controls how much information is written when `debug = true`. Level `2` includes more detail than level `1`.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_DEBUGLEVEL` |
+    | **Type** | Integer (`1` or `2`) |
+    | **Default** | `2` |
+
+    ```text
+    debug_level = 1
+    ```
+  </Accordion>
+
+  <Accordion title="log_file (CCACHE_LOGFILE)">
+    When set to a file path, ccache writes a log of its activity to that file. Useful for diagnosing problems.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_LOGFILE` |
+    | **Type** | Path or `syslog` |
+    | **Default** | Not set |
+
+    Set to `syslog` to log via `syslog()` instead of a file:
+
+    ```text
+    log_file = /var/log/ccache.log
+    ```
+
+    ```text
+    log_file = syslog
+    ```
+  </Accordion>
+
+  <Accordion title="stats_log (CCACHE_STATSLOG)">
+    When set to a file path, ccache appends statistics counter updates to that file after each compilation. Useful for tracking statistics for individual builds. View a summary with `ccache --show-log-stats`.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_STATSLOG` |
+    | **Type** | Path |
+    | **Default** | Not set |
+
+    ```text
+    stats_log = /tmp/ccache-stats.log
+    ```
+
+    <Note>
+    Lines in the stats log starting with `#` are comments.
+    </Note>
+  </Accordion>
+</AccordionGroup>
+
+## Directory search control
+
+<AccordionGroup>
+  <Accordion title="ceiling_dirs (CCACHE_CEILING_DIRS)">
+    A list of absolute directories where ccache stops searching upward for a directory-specific `ccache.conf`. Useful when parent directory access is slow (e.g. on network filesystems).
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_CEILING_DIRS` |
+    | **Type** | Path list |
+    | **Default** | The user's home directory |
+
+    ```text
+    ceiling_dirs = /home/alice
+    ```
+  </Accordion>
+
+  <Accordion title="ceiling_markers (CCACHE_CEILING_MARKERS)">
+    A list of file or directory names that, when found in a directory, cause ccache to stop searching upward for a directory-specific `ccache.conf`.
+
+    | | |
+    |---|---|
+    | **Environment variable** | `CCACHE_CEILING_MARKERS` |
+    | **Type** | String list |
+    | **Default** | `.git` |
+
+    ```text
+    ceiling_markers = .git:.hg:.svn
+    ```
+  </Accordion>
+</AccordionGroup>

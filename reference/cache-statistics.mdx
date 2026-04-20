@@ -1,0 +1,149 @@
+---
+title: "ccache cache statistics reference"
+description: "How to view, reset, and interpret ccache statistics counters, including all error and uncacheable counters and how to use stats_log for per-build tracking."
+---
+
+Ccache tracks detailed statistics about cache hits, misses, errors, and uncacheable compilations. You can view these counters at any time without affecting cache behavior, and reset them selectively to measure a specific build's performance.
+
+## Viewing statistics
+
+| Command | Description |
+|---|---|
+| `ccache --show-stats` or `ccache -s` | Summary of configuration and statistics, including cache size, hit rate, and direct/preprocessed mode breakdown |
+| `ccache --show-stats -v` | More detail, including individual error and uncacheable counters |
+| `ccache --show-stats -vv` | Maximum detail |
+| `ccache --print-stats` | Machine-parsable output (tab-separated by default) |
+| `ccache --print-stats --format json` | Machine-parsable output in JSON format |
+| `ccache --show-log-stats` | Summary from the stats log file (requires `stats_log` to be configured) |
+| `ccache --print-log-stats` | Machine-parsable stats log output (tab-separated by default) |
+| `ccache --print-log-stats --format json` | Machine-parsable stats log in JSON format |
+
+The summary groups certain counters into **"Errors"** and **"Uncacheable"** totals. Use `-v` to see the individual counters that make up these totals.
+
+## Resetting statistics
+
+```sh
+ccache --zero-stats   # or: ccache -z
+```
+
+This resets all statistics counters to zero without affecting the cache contents or configuration. Because statistics counters are not used by ccache during builds, it is always safe to reset them — even while a build is running.
+
+A common pattern is to zero stats before a build and then inspect them afterward to see exactly what happened in that build:
+
+```sh
+ccache -z
+make
+ccache -s
+```
+
+## Per-build statistics with `stats_log`
+
+Resetting counters with `--zero-stats` affects all concurrent builds sharing the same cache. For isolated per-build statistics, configure a `stats_log` path before the build:
+
+```ini
+stats_log = /path/to/build/stats.log
+```
+
+Then run `ccache --show-log-stats` (or `--print-log-stats`) to view statistics for just that build.
+
+**Advantages over `--zero-stats`:**
+
+- The main statistics counters continue accumulating lifetime totals uninterrupted.
+- Stats from concurrent builds using the same cache do not interfere with the log.
+- You can track both overall cache health and individual build performance simultaneously.
+
+<Note>
+Lines starting with `#` in the stats log file are comments. The log is append-only; rotate or truncate it yourself if needed.
+</Note>
+
+## Statistics counters reference
+
+The `--show-stats -v` output includes the following counters. Counters with a value of zero are hidden unless `-vv` is used.
+
+| Counter | Description |
+|---|---|
+| Autoconf compile/link | Uncacheable compilation or linking triggered by an Autoconf test |
+| Bad compiler arguments | Malformed compiler argument, such as a missing value for an option that requires one, or failure to read a file named by a compiler option |
+| Called for linking | The compiler was invoked for linking rather than compiling. Ccache only supports single-file compilation (the `-c` flag) |
+| Called for preprocessing | The compiler was invoked for preprocessing only, not compiling |
+| Ccache disabled | A `ccache:disable` string was found in the first 4096 bytes of the source file |
+| Could not use modules | Preconditions for Clang module support were not met. See [Precompiled headers and C++ modules](/reference/precompiled-headers) |
+| Could not use precompiled header | Preconditions for precompiled header use were not met. See [Precompiled headers and C++ modules](/reference/precompiled-headers) |
+| Could not read or parse input file | An input file could not be read or parsed — check the debug log for details |
+| Could not write to output file | The output path specified with `-o` could not be written to |
+| Compilation failed | The compiler returned a non-zero exit code. No result was stored in the cache |
+| Compiler check failed | A compiler check program specified by `compiler_check` failed |
+| Compiler output file missing | One or more files expected from the compiler were absent after compilation |
+| Compiler produced empty output | The compiler's output file (typically an object file) was empty after compilation |
+| Could not find the compiler | The compiler executable could not be located |
+| Error hashing extra file | A file specified by `extra_files_to_hash` could not be read |
+| Forced recache | `CCACHE_RECACHE` was set, causing ccache to overwrite an existing cached result |
+| Input file modified during compilation | An input file changed on disk while the compiler was running |
+| Internal error | An unexpected failure occurred, for example due to problems reading or writing the cache |
+| Missing cache file | A file was unexpectedly absent from the cache — typically a race between one ccache instance reading and another cleaning up |
+| Multiple source files | The compiler was invoked with more than one source file. Ccache only supports one source file per invocation |
+| No input file | No source file was passed to the compiler |
+| Output to stdout | The compiler was told to write output to standard output via `-o -`. This is not supported |
+| Preprocessing failed | Preprocessing the source file with the compiler's `-E` option failed |
+| Unsupported code directive | The assembler `.incbin` directive or similar was found in the source. This is not supported by ccache |
+| Unsupported compiler option | A compiler option not supported by ccache was present |
+| Unsupported environment variable | An environment variable not supported by ccache was set |
+| Unsupported source encoding | The source file or an included header uses an unsupported encoding. Ccache requires UTF-8 for MSVC when `msvc_utf8` is true |
+| Unsupported source language | A source language (for example specified via `-x`) is not supported by ccache |
+
+## Debug mode for cache miss investigation
+
+When you cannot determine why ccache is not producing cache hits, enable debug mode to inspect exactly what ccache is hashing.
+
+**Enable debug mode:**
+
+```sh
+CCACHE_DEBUG=1 make
+```
+
+Or set it permanently in your config:
+
+```ini
+debug = true
+```
+
+<Note>
+Debug mode reduces performance slightly. Disable it again once you have finished investigating.
+</Note>
+
+When debug mode is active, ccache writes up to five files next to each object file:
+
+| Filename | Debug level | Description |
+|---|---|---|
+| `<obj>.<timestamp>.ccache-input-c` | 2 | Binary input hashed by both direct mode and preprocessor mode |
+| `<obj>.<timestamp>.ccache-input-d` | 2 | Binary input hashed only by direct mode |
+| `<obj>.<timestamp>.ccache-input-p` | 2 | Binary input hashed only by preprocessor mode |
+| `<obj>.<timestamp>.ccache-input-text` | 2 | Human-readable combined text version of the three binary files above, with `COMMON`, `DIRECT MODE`, and `PREPROCESSOR MODE` sections |
+| `<obj>.<timestamp>.ccache-log` | 1 | Log file for this object file |
+
+The timestamp format is `YYYYMMDD_HHMMSS_microseconds` (for example, `20240315_142035_123456`).
+
+Set `debug_level = 1` if you only need the log file and want to avoid writing the larger binary input files. The default is `debug_level = 2`.
+
+If `debug_dir` is set, all debug files are written to that directory using full absolute paths instead of alongside the object file:
+
+```ini
+debug_dir = /tmp/ccache-debug
+```
+
+**Workflow for diagnosing a cache miss:**
+
+<Steps>
+  <Step title="Enable debug mode">
+    Set `CCACHE_DEBUG=1` in your environment or add `debug = true` to your config.
+  </Step>
+  <Step title="Build once">
+    Run your build command. Ccache writes debug files for each compiled object.
+  </Step>
+  <Step title="Clean and build again">
+    Remove build outputs and rebuild. A second set of debug files is written.
+  </Step>
+  <Step title="Compare the input-text files">
+    Diff the two `*.ccache-input-text` files for the same object. Any differences show exactly what changed between the two compilations, explaining the cache miss. Cross-reference with the `*.ccache-log` file for additional context.
+  </Step>
+</Steps>

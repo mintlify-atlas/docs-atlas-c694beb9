@@ -1,0 +1,129 @@
+---
+title: "ccache configuration options"
+description: "Quick-reference table of all ccache configuration options with their environment variable names, default values, and descriptions."
+---
+
+ccache behavior is controlled by configuration options that can be set in a config file, as environment variables, or as inline `KEY=VALUE` arguments on the command line. Every option has a corresponding environment variable prefixed with `CCACHE_`. This page lists all available options with their defaults for quick lookup.
+
+## All configuration options
+
+| Option | Environment variable | Default | Description |
+|--------|---------------------|---------|-------------|
+| `absolute_paths_in_stderr` | `CCACHE_ABSSTDERR` | `false` | Rewrite relative paths in compiler output to absolute paths. Useful with `base_dir` when the build system runs the compiler from a different working directory. |
+| `base_dir` | `CCACHE_BASEDIR` | _(empty)_ | List of absolute path prefixes. Paths under these directories are converted to relative paths before hashing, enabling cache sharing across different checkout locations. |
+| `cache_dir` | `CCACHE_DIR` | `~/.cache/ccache` (Linux), `~/Library/Caches/ccache` (macOS), `%LOCALAPPDATA%\ccache` (Windows) | Where ccache stores cached compiler outputs. |
+| `ceiling_dirs` | `CCACHE_CEILING_DIRS` | Home directory | Absolute directories where ccache stops searching upward for a directory-specific config file. |
+| `ceiling_markers` | `CCACHE_CEILING_MARKERS` | `.git` | File or directory names that stop the upward search for a directory-specific config file when found in a parent directory. |
+| `compiler` | `CCACHE_COMPILER` | _(empty)_ | Force the compiler name. When empty, ccache determines it from the command line. |
+| `compiler_check` | `CCACHE_COMPILERCHECK` | `mtime` | How to identify the compiler in the hash. Values: `mtime` (default), `content`, `none`, `string:VALUE`, or a command string. |
+| `compiler_type` | `CCACHE_COMPILERTYPE` | `auto` | Force a compiler type instead of guessing from the compiler name. Values: `auto`, `clang`, `clang-cl`, `gcc`, `icl`, `icx`, `icx-cl`, `msvc`, `nvcc`, `other`. |
+| `compression` | `CCACHE_COMPRESS` / `CCACHE_NOCOMPRESS` | `true` | Compress cached files using Zstandard. Compression is transparent on retrieval. Disabled automatically when `file_clone` or `hard_link` is enabled. |
+| `compression_level` | `CCACHE_COMPRESSLEVEL` | `0` | Zstandard compression level. `0` lets ccache choose (currently level 1). Positive values are normal Zstd levels (1–19); negative values are ultra-fast levels. |
+| `cpp_extension` | `CCACHE_EXTENSION` | _(auto)_ | Force a specific file extension for intermediate preprocessor files. Usually not needed; set to `i` for the HP-UX `aCC` compiler. |
+| `debug` | `CCACHE_DEBUG` / `CCACHE_NODEBUG` | `false` | Enable debug mode, which writes per-object debug files to help diagnose unexpected cache misses. Has a slight performance cost. |
+| `debug_dir` | `CCACHE_DEBUGDIR` | _(empty)_ | Directory for per-object debug files when `debug` is enabled. When empty, debug files are written next to the object file. |
+| `debug_level` | `CCACHE_DEBUGLEVEL` | `2` | Amount of information written in debug mode. Higher values produce more detail. |
+| `depend_mode` | `CCACHE_DEPEND` / `CCACHE_NODEPEND` | `false` | Enable depend mode, an alternative caching mode that uses compiler-generated dependency information. |
+| `direct_mode` | `CCACHE_DIRECT` / `CCACHE_NODIRECT` | `true` | Enable direct mode, which looks up cached results without running the preprocessor. |
+| `disable` | `CCACHE_DISABLE` / `CCACHE_NODISABLE` | `false` | Bypass the cache entirely and call the real compiler directly. Also disableable per-file by adding `ccache:disable` in a comment in the first 4096 bytes. |
+| `extra_files_to_hash` | `CCACHE_EXTRAFILES` | _(empty)_ | List of file paths to include in the compilation hash. Useful for files that affect the build but aren't detected automatically. |
+| `file_clone` | `CCACHE_FILECLONE` / `CCACHE_NOFILECLONE` | `false` | Use file cloning (copy-on-write / reflinks) to store and fetch cached results. Takes priority over `hard_link`. Not all file systems support this. |
+| `hard_link` | `CCACHE_HARDLINK` / `CCACHE_NOHARDLINK` | `false` | Use hard links to store and fetch cached object files. Disables compression. See the warning below. |
+| `hash_dir` | `CCACHE_HASHDIR` / `CCACHE_NOHASHDIR` | `true` | Include the current working directory in the hash when generating debug info (`-g`). Prevents incorrect CWD in debug info from cached objects. |
+| `ignore_headers_in_manifest` | `CCACHE_IGNOREHEADERS` | _(empty)_ | List of header file paths or directories to exclude from the direct-mode manifest. May cause stale cache hits if those headers change. |
+| `ignore_options` | `CCACHE_IGNOREOPTIONS` | _(empty)_ | Space-delimited list of compiler options to ignore (not hash, not interpret). Supports `*` suffix wildcards, e.g. `-fmessage-length=*`. |
+| `inode_cache` | `CCACHE_INODECACHE` / `CCACHE_NOINODECACHE` | `true` (Linux/macOS), `false` (Windows) | Cache source file hashes by device/inode/timestamp to reduce repeated hashing of include files. Requires `temporary_dir` on a supported local filesystem. |
+| `keep_comments_cpp` | `CCACHE_COMMENTS` / `CCACHE_NOCOMMENTS` | `false` | Preserve comments in preprocessor output before hashing. Useful for checking documentation with `-Wdocumentation`. |
+| `libexec_dirs` | `CCACHE_LIBEXEC_DIRS` | _(system default)_ | Directories to search for ccache helper programs instead of the default locations. |
+| `log_file` | `CCACHE_LOGFILE` | _(empty)_ | Path to a log file for ccache activity. Set to `syslog` to log via `syslog()`. Useful for diagnosing problems. |
+| `max_files` | `CCACHE_MAXFILES` | `0` (no limit) | Maximum number of files in the cache. `0` means no limit. |
+| `max_size` | `CCACHE_MAXSIZE` | `5GiB` | Maximum total size of the cache. Supports `kB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB`, `TiB` suffixes. `0` means no limit. |
+| `msvc_dep_prefix` | `CCACHE_MSVC_DEP_PREFIX` | `Note: including file:` | Prefix string used by MSVC to report included files. Set this for localized MSVC installations. |
+| `msvc_utf8` | `CCACHE_MSVC_UTF8` | `true` | Add `/utf-8` to the MSVC preprocessor command to ensure filenames with non-ASCII characters are handled correctly. |
+| `namespace` | `CCACHE_NAMESPACE` | _(empty)_ | Namespace string added to the hash for each compilation. Entries in different namespaces are logically separate but share storage. Use with `--evict-namespace` to selectively purge entries. |
+| `path` | `CCACHE_PATH` | _(empty)_ | Directories to search for the real compiler. When empty, ccache uses `PATH`, skipping symlinks that point to ccache itself. |
+| `pch_external_checksum` | `CCACHE_PCH_EXTSUM` / `CCACHE_NOPCH_EXTSUM` | `false` | When a precompiled header is found, hash a `.sum` sidecar file instead of the PCH itself. Avoids the performance cost of hashing large PCH files. |
+| `prefix_command` | `CCACHE_PREFIX` | _(empty)_ | Space-separated list of prefixes prepended to the compiler command. Used to wrap the compiler with tools like `distcc`. |
+| `prefix_command_cpp` | `CCACHE_PREFIX_CPP` | _(empty)_ | Space-separated list of prefixes prepended to the preprocessor command. |
+| `read_only` | `CCACHE_READONLY` / `CCACHE_NOREADONLY` | `false` | Only read from the cache; never write new results to any backend. Statistics counters are still updated unless `stats` is false. |
+| `read_only_direct` | `CCACHE_READONLY_DIRECT` / `CCACHE_NOREADONLY_DIRECT` | `false` | Like `read_only`, but only attempts cache lookups in direct mode (not preprocessor mode). |
+| `recache` | `CCACHE_RECACHE` / `CCACHE_NORECACHE` | `false` | Skip reading from the cache; always recompile and write a fresh result, overwriting any existing entry. |
+| `remote_only` | `CCACHE_REMOTE_ONLY` / `CCACHE_NOREMOTE_ONLY` | `false` | Use only remote storage; skip the local cache for reads and writes. Statistics counters are still kept locally unless `stats` is false. |
+| `remote_storage` | `CCACHE_REMOTE_STORAGE` | _(empty)_ | One or more remote storage backend URLs (whitespace-separated). Queried after the local cache. Also accepted as `secondary_storage` / `CCACHE_SECONDARY_STORAGE` for compatibility. |
+| `reshare` | `CCACHE_RESHARE` / `CCACHE_NORESHARE` | `false` | Write results to remote storage even on local cache hits. Useful for populating a shared cache from local hits. |
+| `response_file_format` | `CCACHE_RESPONSE_FILE_FORMAT` | `auto` | Force the response file quoting format. Values: `auto` (guess from compiler type), `posix`, `windows`. |
+| `safe_dirs` | `CCACHE_SAFE_DIRS` | _(empty)_ | List of trusted directories whose directory-specific config files are allowed to set "unsafe options" (commands to execute, files to write, remote storage). Use `*` to allow all directories. |
+| `sloppiness` | `CCACHE_SLOPPINESS` | _(empty)_ | Comma- or whitespace-separated list of checks to relax to increase cache hit rate. See the [sloppiness values](#sloppiness-values) section below. |
+| `stats` | `CCACHE_STATS` / `CCACHE_NOSTATS` | `true` | Update statistics counters on each compilation. Disabling also disables automatic cleanup. |
+| `stats_log` | `CCACHE_STATSLOG` | _(empty)_ | Path to a file where ccache writes per-build statistics counter updates. View with `ccache --show-log-stats`. |
+| `temporary_dir` | `CCACHE_TEMPDIR` | `$XDG_RUNTIME_DIR/ccache-tmp` or `<cache_dir>/tmp` | Directory for ccache temporary files. |
+| `umask` | `CCACHE_UMASK` | _(system default)_ | Octal umask for files and directories in the cache. Useful when sharing a cache with other users. |
+
+<Warning>
+Enable `hard_link` with caution. Hard-linked object files share content with the cache — modifying the output file corrupts the cache entry. Programs that rely on modification times (such as `make`) may also be confused when multiple builds share hard-linked files.
+</Warning>
+
+## Sloppiness values
+
+The `sloppiness` option accepts one or more of these values to relax specific cache consistency checks:
+
+| Value | Use case | Effect | Trade-off |
+|-------|----------|--------|-----------|
+| `clang_index_store` | Xcode projects with varying index store paths | Ignores `-index-store-path` and `-index-unit-output-path` | Index won't update correctly on cache hits |
+| `file_stat_matches` | When content checking is too slow | Uses file timestamps instead of content for validation | May miss content changes with identical timestamps |
+| `file_stat_matches_ctime` | When controlling timestamps manually | Ignores status change time when `file_stat_matches` is enabled | May miss some filesystem changes |
+| `gcno_cwd` | Coverage builds in different directories | Ignores CWD when creating `.gcno` files; disables CWD hashing with `-fprofile-abs-path` | Directory info in coverage files may be incorrect |
+| `incbin` | Projects using `.incbin` assembly directives | Allows caching files with `.incbin` | Won't detect changes to included binary files |
+| `include_file_ctime` | Build systems that modify timestamps frequently | Ignores file status change time when checking for recent modifications | May miss recent source file changes |
+| `include_file_mtime` | Build systems that modify timestamps frequently | Ignores file modification time when checking for recent changes | May miss recent source file modifications |
+| `ivfsoverlay` | Xcode projects mixing Objective-C and Swift | Ignores `-ivfsoverlay` virtual filesystem option | May not detect VFS-related changes |
+| `locale` | Builds in environments with varying locale settings | Ignores `LANG`, `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES` | Compiler warning messages may vary from cached builds |
+| `modules` | Clang builds using `-fmodules` | Allows caching when C++ modules are used | May not detect changes in module internal state |
+| `pch_defines` | Projects with precompiled headers | Relaxes checking of `#define` directives in PCH | May not detect some macro definition changes |
+| `random_seed` | Builds with varying `-frandom-seed` values | Ignores random seed values in the compilation hash | Builds may not be fully reproducible |
+| `system_headers` | Systems with frequently changing system headers | Only tracks non-system headers in direct mode | Won't detect system header changes; not supported for MSVC |
+| `time_macros` | Code using time macros where values don't matter | Ignores `__DATE__`, `__TIME__`, and `__TIMESTAMP__` | Time values in output will be from the cached compilation |
+
+## Configuration file syntax
+
+Configuration files use a simple `key = value` format. One option per line. Lines starting with `#` are comments.
+
+**Default locations:**
+
+- **Linux:** `~/.config/ccache/ccache.conf` (or `~/.ccache/ccache.conf` if that legacy directory exists)
+- **macOS:** `~/Library/Preferences/ccache/ccache.conf`
+- **Windows:** `%LOCALAPPDATA%\ccache\ccache.conf`
+
+```ini
+# Set maximum cache size to 10 GB
+max_size = 10GB
+compression_level = 1
+base_dir = /home
+```
+
+### Multi-line values
+
+Values can span multiple lines using indentation. Any line beginning with whitespace is treated as a continuation of the previous value. Comments and blank lines within a multi-line value are skipped.
+
+```ini
+ignore_options =
+  -Wall
+  -Wextra
+  # This comment is skipped
+  -pedantic
+# This ends the value
+compiler = gcc
+```
+
+This is equivalent to `ignore_options = -Wall -Wextra -pedantic`.
+
+### Boolean values
+
+In a config file, boolean options must be the literal string `true` or `false`:
+
+```ini
+compression = true
+debug = false
+```
+
+In environment variables, setting the variable to any value (including empty) means `true`; unsetting it means `false`. The strings `0`, `false`, `disable`, and `no` are treated as errors. Each boolean environment variable also has a negated `CCACHE_NO*` form — for example, `CCACHE_NOCOMPRESS` disables compression.

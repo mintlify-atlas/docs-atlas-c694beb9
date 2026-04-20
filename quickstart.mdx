@@ -1,80 +1,124 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quickstart: run and verify your first ccache build"
+description: "Run your first cached compilation with ccache using the prefix method or the masquerade method, then verify it is working with --show-stats."
 ---
 
-## Get started in three steps
+ccache offers two ways to intercept compiler calls: the **prefix method**, where you prepend `ccache` to each command, and the **masquerade method**, where ccache transparently replaces the compiler binary. Choose the approach that fits your workflow.
 
-Get your documentation site running locally and make your first customization.
+## Method 1: Prefix method
 
-### Step 1: Set up your local environment
+The prefix method is the quickest way to try ccache. No PATH changes or symlinks are required.
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<Steps>
+  <Step title="Run a compilation with ccache">
+    Prepend `ccache` to your normal compiler command:
 
-### Step 2: Deploy your changes
+    ```bash
+    ccache gcc -c hello.c
+    ccache g++ -c hello.cpp
+    ```
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    The first time you compile a file, ccache stores the result in its cache. This is a **cache miss**.
+  </Step>
+  <Step title="Run the same compilation again">
+    ```bash
+    ccache gcc -c hello.c
+    ```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    This time, ccache finds the stored result and returns it immediately — a **cache hit** — skipping compilation entirely.
+  </Step>
+  <Step title="Check your statistics">
+    ```bash
+    ccache --show-stats
+    ```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    The output shows cache hits, misses, and other counters. After the two runs above you should see one miss and one hit for `hello.c`.
+  </Step>
+</Steps>
 
-### Step 3: Go live
+## Method 2: Masquerade method
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+The masquerade method makes ccache intercept every compiler invocation automatically, so your build system and scripts need no changes.
+
+<Steps>
+  <Step title="Copy ccache to your PATH">
+    ```bash
+    cp ccache /usr/local/bin/
+    ```
+  </Step>
+  <Step title="Create symbolic links for each compiler">
+    On systems with symbolic link support:
+
+    ```bash
+    ln -s ccache /usr/local/bin/gcc
+    ln -s ccache /usr/local/bin/g++
+    ```
+
+    On systems without symbolic link support (for example, some Windows environments), copy the binary instead:
+
+    ```bash
+    cp ccache /usr/local/bin/gcc
+    cp ccache /usr/local/bin/g++
+    ```
+  </Step>
+  <Step title="Verify your PATH ordering">
+    The directory containing the ccache symlinks or copies (for example, `/usr/local/bin`) must appear **before** the directory containing the real compilers (typically `/usr/bin`) in your `PATH`.
+
+    ```bash
+    echo $PATH
+    which gcc   # should point to /usr/local/bin/gcc
+    ```
+  </Step>
+  <Step title="Compile normally">
+    With the masquerade in place, run your compiler as usual:
+
+    ```bash
+    gcc -c hello.c
+    g++ -c hello.cpp
+    ```
+
+    ccache handles all caching transparently.
+  </Step>
+  <Step title="Check your statistics">
+    ```bash
+    ccache --show-stats
+    ```
+  </Step>
+</Steps>
+
+<Warning>
+  The masquerade method may conflict with other tools that use the same technique, such as compiler wrappers or toolchain managers. See the [compiler wrappers guide](/guides/compiler-wrappers) for details.
+</Warning>
+
+## Understanding the statistics output
+
+Running `ccache --show-stats` prints a summary like this:
+
+```text
+Summary:
+  Hits:             1 /  2 (50.00 %)
+    Direct:         1
+    Preprocessed:   0
+  Misses:           1
+Cache size (GB):    0.00 / 5.00
+```
+
+| Counter | Meaning |
+|---|---|
+| **Hits** | Compilations served from cache |
+| **Direct** | Hits found without running the preprocessor |
+| **Misses** | Compilations that were not in cache and had to run the compiler |
+| **Cache size** | Current cache usage versus the configured limit |
+
+On the first compilation of any file, you will always see a miss. Subsequent compilations of the same file with the same inputs produce hits.
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Configuration" icon="sliders" href="/configuration/overview">
+    Set cache size, storage location, compression, and more.
+  </Card>
+  <Card title="Build system integration" icon="gear" href="/guides/build-systems">
+    Integrate ccache with CMake, Make, Ninja, and other build tools.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

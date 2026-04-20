@@ -1,0 +1,137 @@
+---
+title: "Share a ccache cache between users"
+description: "Configure a shared local cache for multiple developers on the same system or over NFS, with correct permissions, base_dir, and namespace isolation."
+---
+
+A group of developers on the same machine can increase cache hit rates by pointing ccache at a shared cache directory. Without the right configuration, shared cache access can cause permission errors or corrupt build timestamps. This guide covers both local sharing and NFS-based setups.
+
+## Sharing a local cache
+
+To safely share a single cache directory among multiple users, all of the following conditions must be met:
+
+<Steps>
+  <Step title="Use the same cache directory">
+    All users must configure the same path in `cache_dir` (or `CCACHE_DIR`):
+
+    ```ini ccache.conf
+    cache_dir = /shared/ccache
+    ```
+  </Step>
+
+  <Step title="Disable hard links">
+    Ensure `hard_link` is `false` (this is the default). Do not enable it for shared caches.
+
+    ```ini ccache.conf
+    hard_link = false
+    ```
+
+    Hard links cause all links to a cached file to share the same modification timestamp. When another user links to an existing cached file, timestamp-based build systems detect a change and trigger unnecessary relinking of libraries and binaries.
+  </Step>
+
+  <Step title="Put all users in the same Unix group">
+    Create a shared group (e.g. `ccache`) and add every developer to it:
+
+    ```bash
+    groupadd ccache
+    usermod -aG ccache alice
+    usermod -aG ccache bob
+    ```
+  </Step>
+
+  <Step title="Set umask = 002 in config">
+    This ensures newly created cache files are group-writable:
+
+    ```ini ccache.conf
+    umask = 002
+    ```
+  </Step>
+
+  <Step title="Grant write permission across the entire cache directory">
+    All users must have write access to every directory in the cache tree:
+
+    ```bash
+    chown -R root:ccache /shared/ccache
+    chmod -R g+rwX /shared/ccache
+    ```
+  </Step>
+
+  <Step title="Set the setgid bit on all cache directories">
+    The setgid bit causes newly created subdirectories to inherit the group, keeping permissions consistent as the cache grows:
+
+    ```bash
+    find /shared/ccache -type d | xargs chmod g+s
+    ```
+  </Step>
+</Steps>
+
+## Handling path differences between users
+
+If developers build in different directories, absolute paths (from `-g` debug flags, `-I` includes, or `__FILE__` macros) become part of the hash, preventing cache sharing.
+
+Set `base_dir` to a common parent directory. ccache converts absolute paths under that directory to relative paths before hashing:
+
+```ini ccache.conf
+base_dir = /home
+```
+
+For example, if Alice builds in `/home/alice/project` and Bob builds in `/home/bob/project`, setting `base_dir = /home` normalizes both to relative paths so their results can be shared.
+
+## Sharing on NFS
+
+It is possible to put the cache directory on an NFS filesystem, but keep these caveats in mind before doing so:
+
+<Warning>
+Placing the cache on NFS may slow down compilation significantly. Benchmark your specific setup before deploying to a team.
+</Warning>
+
+<AccordionGroup>
+  <Accordion title="Reduce NFS traffic for temporary files">
+    Set `temporary_dir` to a directory on the local filesystem. Ccache writes temporary files there during compilation and only moves the final result to the cache, avoiding NFS round-trips for short-lived files:
+
+    ```ini ccache.conf
+    temporary_dir = /tmp/ccache-tmp
+    ```
+  </Accordion>
+
+  <Accordion title="Match OS versions for best hit rates">
+    System header files differ between OS versions. If developers run different OS versions, compilations that depend on system headers will produce different hashes, resulting in few or no cache hits between machines.
+
+    For the best shared hit rate, ensure all users run the same OS version. If that is not possible, set `sloppiness = system_headers` to exclude system header contents from the hash:
+
+    ```ini ccache.conf
+    sloppiness = system_headers
+    ```
+
+    <Warning>
+    Using `sloppiness = system_headers` means ccache ignores differences in system headers. Use this only when you are confident the system headers are compatible across your team's machines.
+    </Warning>
+  </Accordion>
+
+  <Accordion title="Use remote file storage instead of NFS for cache_dir">
+    An alternative to putting `cache_dir` directly on NFS is to keep each user's local cache on their own machine and configure the NFS path as a remote storage file backend:
+
+    ```ini ccache.conf
+    remote_storage = file:/shared/nfs/ccache
+    ```
+
+    This way the local cache absorbs repeated lookups, and only new results are pushed to NFS. See [Set up remote storage](/guides/remote-storage) for details.
+  </Accordion>
+</AccordionGroup>
+
+## Namespace isolation
+
+The `namespace` option lets you logically separate cache entries by project or team without using separate cache directories. Entries from different namespaces never collide:
+
+```ini ccache.conf
+namespace = project-alpha
+```
+
+To remove all cache entries for a specific namespace without clearing the entire cache, use `--evict-namespace`:
+
+```bash
+ccache --evict-namespace project-alpha
+```
+
+<Tip>
+Namespaces are useful in monorepos where different teams share the same build machine but want independent cache lifetimes or the ability to invalidate their own entries without affecting others.
+</Tip>

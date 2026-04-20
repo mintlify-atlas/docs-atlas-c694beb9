@@ -1,0 +1,189 @@
+---
+title: "Set up remote storage for ccache"
+description: "Share compiled results across your team by configuring ccache remote storage backends, including file, HTTP, Redis, and sharded setups."
+---
+
+By default, ccache stores results only in a local directory on each developer's machine. Remote storage lets multiple machines share a common cache, so a build that has already been compiled by one developer can be retrieved by another without recompilation. This guide covers how to configure each supported backend.
+
+## Configuration
+
+Set the `remote_storage` option in your `ccache.conf` file or via the `CCACHE_REMOTE_STORAGE` environment variable:
+
+```ini ccache.conf
+remote_storage = redis://cache.example.com
+```
+
+You can specify multiple backends separated by whitespace. Ccache queries them in order:
+
+```ini ccache.conf
+remote_storage =
+  file:///shared/nfs/one read-only
+  file:///shared/nfs/two
+```
+
+<Note>
+In older ccache versions this option was called `secondary_storage` (`CCACHE_SECONDARY_STORAGE`). That name still works as an alias.
+</Note>
+
+## Storage interaction
+
+By default (`remote_only = false`), ccache checks local storage first, then remote:
+
+| Local storage | Remote storage | What happens |
+|---|---|---|
+| miss | miss | Compile, write to local and remote |
+| miss | hit  | Read from remote, write to local |
+| hit  | —    | Read from local, skip remote |
+
+Set `reshare = true` to write to remote storage even on local cache hits, which helps populate a shared cache when local hits are common.
+
+If `remote_only = true`, local storage is skipped entirely:
+
+| Local storage | Remote storage | What happens |
+|---|---|---|
+| — | miss | Compile, write to remote only |
+| — | hit  | Read from remote only |
+
+## File backend
+
+URL format: `file:DIRECTORY` or `file://[HOST]DIRECTORY`
+
+The file backend stores cache entries as files in a directory structure — useful for NFS shares or any network-accessible filesystem.
+
+```ini ccache.conf
+remote_storage = file:/shared/nfs/ccache
+```
+
+<Warning>
+ccache will not automatically clean up file backend storage. Run `ccache --trim-dir /shared/nfs/ccache` periodically or set up a cron job to manage its size.
+</Warning>
+
+Examples with attributes:
+
+```bash
+# Basic NFS share
+remote_storage = file:/shared/nfs/directory
+
+# With group-writable permissions
+remote_storage = file:///shared/nfs/directory @umask=002 @update-mtime=true
+
+# Windows shared folder
+remote_storage = file:///Z:/example/windows/folder
+```
+
+## HTTP backend
+
+URL format: `http://HOST[:PORT][/PATH]`
+
+<Warning>
+Built-in support for the HTTP protocol will likely be removed in a future ccache release. Use a storage helper process for long-term HTTP integration.
+</Warning>
+
+The HTTP backend stores data in any HTTP-compatible server. The server must support the `GET`, `PUT`, and `DELETE` methods.
+
+```ini ccache.conf
+remote_storage = http://cache.example.com/ccache
+```
+
+<Warning>
+HTTPS is not supported by the built-in HTTP backend.
+</Warning>
+
+Example with authentication:
+
+```bash
+remote_storage = http://username:p4ssw0rd@cache.example.com/cache/
+```
+
+## Redis backend
+
+URL formats:
+- `redis://[[USERNAME:]PASSWORD@]HOST[:PORT][/DBNUMBER]`
+- `redis+unix:SOCKET_PATH[?db=DBNUMBER]`
+
+<Warning>
+Built-in support for the Redis protocol will likely be removed in a future ccache release. Use a storage helper process for long-term Redis integration.
+</Warning>
+
+The Redis backend stores data in a Redis or Redis-compatible server. Both memory-based and disk-based Redis implementations work. The default port is `6379` and default database number is `0`.
+
+```ini ccache.conf
+remote_storage = redis://cache.example.com
+```
+
+<Tip>
+Configure LRU eviction in Redis to automatically remove old cache entries when memory is full. See the [Redis LRU cache documentation](https://redis.io/topics/lru-cache).
+</Tip>
+
+<Tip>
+See the [ccache Redis storage how-to](https://ccache.dev/howto/redis-storage.html) for step-by-step server setup instructions.
+</Tip>
+
+Examples:
+
+```bash
+# Basic connection
+remote_storage = redis://localhost
+
+# With password and port
+remote_storage = redis://p4ssw0rd@cache.example.com:6379/0
+
+# Unix socket
+remote_storage = redis+unix:/run/redis.sock
+```
+
+## Storage helper process
+
+For efficiency, ccache can spawn a long-lived **storage helper process** that keeps connections to the remote backend open across multiple builds. The helper program follows the naming convention `ccache-storage-<scheme>` (for example, `ccache-storage-https`).
+
+ccache searches for the helper in this order:
+
+1. Location specified by the `helper` property in the URL
+2. A configured libexec directory
+3. Next to the ccache executable
+4. In `$PATH`
+
+If no helper is found, ccache falls back to its built-in backend. If there is no built-in fallback for the scheme, ccache exits with an error.
+
+```bash
+# Use a helper for an HTTPS backend
+remote_storage = https://cache.example.com
+```
+
+## Sharding
+
+Distribute cache entries across multiple servers using the `shards` property. Place an asterisk (`*`) in the URL where the shard name should be substituted:
+
+```ini ccache.conf
+remote_storage = http://cache-*.example.com shards=a(3),b(1),c(1.5)
+```
+
+This distributes entries using [Rendezvous hashing](https://en.wikipedia.org/wiki/Rendezvous_hashing):
+- `cache-a.example.com` — 55% (3 / 5.5)
+- `cache-b.example.com` — 18% (1 / 5.5)
+- `cache-c.example.com` — 27% (1.5 / 5.5)
+
+Weights represent relative capacity. Equal-weight shards split the space evenly:
+
+```bash
+remote_storage = http://example.com/* shards=alpha,beta
+```
+
+<Tip>
+Use shard weights to match the available memory or storage capacity on each server.
+</Tip>
+
+## Backend properties reference
+
+These properties apply to all backends:
+
+| Property | Default | Description |
+|---|---|---|
+| `read-only` | false | Only read from this backend; never write |
+| `request-timeout` | 10s | Timeout for the whole request |
+| `data-timeout` | 1s | Timeout for send/receive; resets on each data transfer |
+| `idle-timeout` | 10m | Time before helper exits after inactivity (0s = never) |
+| `shards` | — | Comma-separated list of shard names for distribution |
+| `helper` | — | Path or filename of helper process to spawn |
+
+Timeouts accept `ms`, `s`, `m`, `h`, or `d` suffixes.

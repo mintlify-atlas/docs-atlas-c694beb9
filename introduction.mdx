@@ -1,0 +1,48 @@
+---
+title: "What is ccache? Introduction to the compiler cache"
+description: "ccache is a compiler cache that speeds up C/C++ recompilation by storing previous build results and reusing them on identical compilations."
+---
+
+ccache is a compiler cache. It intercepts calls to GCC, Clang, MSVC, NVCC, and other supported compilers, stores the results of each compilation, and returns those stored results when the same compilation is performed again. The result is dramatically faster rebuild times — often **10–30×** — with no changes to your source code, build system, or compiler flags.
+
+## Supported compilers and platforms
+
+ccache works with a wide range of compilers across all major platforms:
+
+**Supported platforms:** Linux, macOS, Windows
+
+**Supported compilers:** GCC, Clang, MSVC, clang-cl, NVCC (CUDA), Intel icl, icx, icx-cl, and other compiler types via `compiler_type = other`
+
+## How ccache works
+
+ccache sits transparently between your build system and the compiler. On every compilation, ccache computes a hash of the input source file, compiler flags, include files, and other relevant inputs. If that hash matches a previously cached result, ccache returns the stored object file immediately — skipping compilation entirely.
+
+There are two ways to invoke ccache, called **run modes**:
+
+**Prefix method** — prepend `ccache` to any compiler command. This is the simplest way to try ccache or enable it for a specific project without changing your global setup.
+
+**Masquerade method** — create symbolic links named after your compilers (for example, `gcc` or `g++`) that point to the `ccache` binary. Ccache then intercepts every matching compiler call transparently, so your build system needs no changes at all.
+
+## Key benefits
+
+- **No code changes required.** ccache works with your existing source, build scripts, and compiler flags.
+- **Transparent caching.** ccache produces byte-identical output to a normal compilation. If ccache behaves differently from a direct compile, that is a bug.
+- **Flexible deployment.** Use it locally to speed up your own rebuilds, or share a remote cache across an entire team.
+- **Cross-platform.** A single tool works on Linux, macOS, and Windows.
+
+## Get started
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Build ccache from source or install it via your system package manager.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run your first cached compilation in under five minutes.
+  </Card>
+  <Card title="Caching modes" icon="brain" href="/how-it-works/caching-modes">
+    Learn how direct mode, preprocessor mode, and depend mode work.
+  </Card>
+  <Card title="CLI reference" icon="terminal" href="/reference/cli">
+    Complete reference for every command-line flag and option.
+  </Card>
+</CardGroup>

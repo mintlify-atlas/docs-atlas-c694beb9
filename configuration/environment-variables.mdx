@@ -1,0 +1,138 @@
+---
+title: "ccache environment variables"
+description: "Reference for all CCACHE_* environment variables, their config option equivalents, boolean semantics, and precedence relative to config files."
+---
+
+Every ccache configuration option has a corresponding environment variable with the `CCACHE_` prefix. Environment variables are processed after config files but before command-line `KEY=VALUE` settings, so they override anything in `ccache.conf` but yield to per-invocation overrides. This makes environment variables well-suited for CI pipelines, build script overrides, and temporary behavioral changes.
+
+## Boolean variable semantics
+
+Boolean environment variables work differently from boolean values in config files:
+
+- **Set to any value** (including the empty string): treated as `true`
+- **Unset**: treated as `false`
+- **Set to `0`, `false`, `disable`, or `no`** (case-insensitive): treated as an error to prevent accidental misconfiguration
+
+Each boolean variable also has a negated `CCACHE_NO*` form:
+
+```bash
+# Force compression on
+export CCACHE_COMPRESS=1
+
+# Force compression off
+export CCACHE_NOCOMPRESS=1
+```
+
+<Warning>
+Setting a boolean variable to `0`, `false`, `disable`, or `no` is an error, not a way to disable the feature. Use the `CCACHE_NO*` form to set a boolean to false.
+</Warning>
+
+## Precedence
+
+Environment variables sit in the middle of the configuration priority stack:
+
+1. Command-line `KEY=VALUE` settings ← highest priority
+2. **Environment variables** ← this layer
+3. Directory-specific `ccache.conf`
+4. Cache-specific `ccache.conf`
+5. System-wide `/etc/ccache.conf`
+6. Compile-time defaults ← lowest priority
+
+## Special-purpose variables
+
+<AccordionGroup>
+  <Accordion title="CCACHE_CONFIGPATH">
+    Overrides all configuration file discovery. When set, ccache reads only the file at this path and ignores directory-specific, cache-specific, and system-wide config files. Environment variables and command-line settings still apply.
+
+    ```bash
+    export CCACHE_CONFIGPATH=/opt/project/ccache.conf
+    ```
+
+    This is the only way to completely redirect ccache's config file lookup to an arbitrary path.
+  </Accordion>
+
+  <Accordion title="CCACHE_DIR">
+    Sets the cache directory. Equivalent to the `cache_dir` config option.
+
+    ```bash
+    export CCACHE_DIR=/mnt/fast-ssd/ccache
+    ```
+
+    Setting `CCACHE_DIR` also affects the default location of the cache-specific config file, since ccache looks for `$CCACHE_DIR/ccache.conf` when this variable is set.
+  </Accordion>
+
+  <Accordion title="CCACHE_DISABLE / CCACHE_NODISABLE">
+    Bypasses the cache entirely. With `CCACHE_DISABLE` set, ccache calls the real compiler directly.
+
+    ```bash
+    # Disable for a single invocation
+    CCACHE_DISABLE=1 ccache gcc -c example.c
+
+    # Re-enable (useful if CCACHE_DISABLE is set in the environment)
+    export CCACHE_NODISABLE=1
+    ```
+  </Accordion>
+
+  <Accordion title="CCACHE_REMOTE_STORAGE / CCACHE_SECONDARY_STORAGE">
+    Sets the remote storage backend URL(s). `CCACHE_SECONDARY_STORAGE` is an alias retained for backward compatibility.
+
+    ```bash
+    export CCACHE_REMOTE_STORAGE="http://build-cache.internal/ccache"
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Complete variable reference
+
+The table below lists every environment variable and its corresponding config option.
+
+| Environment variable | Config option | Type |
+|---|---|---|
+| `CCACHE_ABSSTDERR` | `absolute_paths_in_stderr` | Boolean |
+| `CCACHE_BASEDIR` | `base_dir` | Path list |
+| `CCACHE_DIR` | `cache_dir` | Path |
+| `CCACHE_CEILING_DIRS` | `ceiling_dirs` | Path list |
+| `CCACHE_CEILING_MARKERS` | `ceiling_markers` | String list |
+| `CCACHE_COMPILER` | `compiler` | String |
+| `CCACHE_COMPILERCHECK` | `compiler_check` | String |
+| `CCACHE_COMPILERTYPE` | `compiler_type` | Enum |
+| `CCACHE_COMPRESS` / `CCACHE_NOCOMPRESS` | `compression` | Boolean |
+| `CCACHE_COMPRESSLEVEL` | `compression_level` | Integer |
+| `CCACHE_DEBUG` / `CCACHE_NODEBUG` | `debug` | Boolean |
+| `CCACHE_DEBUGDIR` | `debug_dir` | Path |
+| `CCACHE_DEBUGLEVEL` | `debug_level` | Integer |
+| `CCACHE_DEPEND` / `CCACHE_NODEPEND` | `depend_mode` | Boolean |
+| `CCACHE_DIRECT` / `CCACHE_NODIRECT` | `direct_mode` | Boolean |
+| `CCACHE_DISABLE` / `CCACHE_NODISABLE` | `disable` | Boolean |
+| `CCACHE_EXTRAFILES` | `extra_files_to_hash` | Path list |
+| `CCACHE_FILECLONE` / `CCACHE_NOFILECLONE` | `file_clone` | Boolean |
+| `CCACHE_HARDLINK` / `CCACHE_NOHARDLINK` | `hard_link` | Boolean |
+| `CCACHE_HASHDIR` / `CCACHE_NOHASHDIR` | `hash_dir` | Boolean |
+| `CCACHE_IGNOREHEADERS` | `ignore_headers_in_manifest` | Path list |
+| `CCACHE_IGNOREOPTIONS` | `ignore_options` | String list |
+| `CCACHE_INODECACHE` / `CCACHE_NOINODECACHE` | `inode_cache` | Boolean |
+| `CCACHE_COMMENTS` / `CCACHE_NOCOMMENTS` | `keep_comments_cpp` | Boolean |
+| `CCACHE_LOGFILE` | `log_file` | Path |
+| `CCACHE_MAXFILES` | `max_files` | Integer |
+| `CCACHE_MAXSIZE` | `max_size` | Size |
+| `CCACHE_NAMESPACE` | `namespace` | String |
+| `CCACHE_PATH` | `path` | Path list |
+| `CCACHE_PCH_EXTSUM` / `CCACHE_NOPCH_EXTSUM` | `pch_external_checksum` | Boolean |
+| `CCACHE_PREFIX` | `prefix_command` | String |
+| `CCACHE_PREFIX_CPP` | `prefix_command_cpp` | String |
+| `CCACHE_READONLY` / `CCACHE_NOREADONLY` | `read_only` | Boolean |
+| `CCACHE_READONLY_DIRECT` / `CCACHE_NOREADONLY_DIRECT` | `read_only_direct` | Boolean |
+| `CCACHE_RECACHE` / `CCACHE_NORECACHE` | `recache` | Boolean |
+| `CCACHE_REMOTE_ONLY` / `CCACHE_NOREMOTE_ONLY` | `remote_only` | Boolean |
+| `CCACHE_REMOTE_STORAGE` | `remote_storage` | URL list |
+| `CCACHE_RESHARE` / `CCACHE_NORESHARE` | `reshare` | Boolean |
+| `CCACHE_SAFE_DIRS` | `safe_dirs` | Path list |
+| `CCACHE_SLOPPINESS` | `sloppiness` | String list |
+| `CCACHE_STATS` / `CCACHE_NOSTATS` | `stats` | Boolean |
+| `CCACHE_STATSLOG` | `stats_log` | Path |
+| `CCACHE_TEMPDIR` | `temporary_dir` | Path |
+| `CCACHE_UMASK` | `umask` | Octal |
+
+<Note>
+`CCACHE_SECONDARY_STORAGE` is an alias for `CCACHE_REMOTE_STORAGE`, retained for backward compatibility with older ccache versions.
+</Note>

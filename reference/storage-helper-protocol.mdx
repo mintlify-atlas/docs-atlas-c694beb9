@@ -1,0 +1,172 @@
+---
+title: "ccache storage helper IPC protocol"
+description: "Specification of the binary IPC protocol between ccache and a ccache-storage-<scheme> helper process, including startup, message types, and grammar."
+---
+
+ccache communicates with remote storage backends through a long-lived `ccache-storage-<scheme>` helper process using a custom binary IPC protocol. The helper keeps connections to the remote storage server alive across multiple ccache invocations, so session setup cost is paid once rather than on every compile. All ccache processes sharing the same remote storage settings connect to the same helper instance.
+
+In this document, **client** refers to the ccache process and **server** refers to the storage helper process.
+
+## Architecture
+
+The helper acts as a server to one or several ccache clients and as a client to the remote storage server:
+
+```text
+┌────────┐
+┌┤ ccache │     ┌────────────────┐     ┌───────────────────────┐
+┌┤└───────┬┘<--->│ storage helper │<--->│ remote storage server │
+│└───────┬┘      └────────────────┘     └───────────────────────┘
+└────────┘
+```
+
+Using a separate helper process provides three key architectural benefits:
+
+- Protocol knowledge stays out of ccache, reducing its complexity and maintenance burden.
+- Helpers can be released and updated independently of ccache.
+- Helpers can be written in any language, making it easy to use the best available libraries for a specific storage backend.
+
+Communication happens over a **Unix-domain socket** on POSIX systems or a **named pipe** on Windows. There is no authentication within the protocol — any process that can access the socket or pipe has full access to the server.
+
+## Helper startup
+
+ccache passes configuration to the helper through environment variables before spawning it.
+
+| Variable | Description |
+|---|---|
+| `CRSH_IPC_ENDPOINT` | Unix socket path or Windows named pipe name (without `\\.\pipe\` prefix) |
+| `CRSH_URL` | URL of the remote storage server |
+| `CRSH_IDLE_TIMEOUT` | Inactivity timeout in seconds; `0` means the helper never exits due to inactivity |
+| `CRSH_NUM_ATTR` | Number of custom `@key=value` attributes from `remote_storage` config |
+| `CRSH_ATTR_KEY_<i>` | Key of custom attribute `i` (zero-based) |
+| `CRSH_ATTR_VALUE_<i>` | Value of custom attribute `i` (zero-based) |
+
+The helper must bind and listen to the socket (or named pipe) immediately on startup. If this fails, it must exit with a non-zero error code. On POSIX systems, use `umask 077` when creating the socket.
+
+## Primitive types
+
+| Type | Size | Description |
+|---|---|---|
+| `<byte>` | 1 byte | Raw byte |
+| `<u8>` | 1 byte | Unsigned 8-bit integer |
+| `<u64>` | 8 bytes | Unsigned 64-bit integer, host byte order |
+
+<Note>
+Integers use host byte order because the client and server always run on the same host. No network byte order conversion is needed.
+</Note>
+
+## Common types
+
+The protocol defines several reusable composite types:
+
+```text
+<key>             ::= <key_len> <key_data>
+<key_len>         ::= <u8>
+<key_data>        ::= <byte>*       ; <key_len> bytes
+
+<value>           ::= <value_len> <value_data>
+<value_len>       ::= <u64>
+<value_data>      ::= <byte>*       ; <value_len> bytes
+
+<msg>             ::= <msg_len> <msg_data>
+<msg_len>         ::= <u8>
+<msg_data>        ::= <byte>*       ; <msg_len> bytes, UTF-8
+
+<ok>              ::= 0x00          ; operation completed successfully
+<noop>            ::= 0x01          ; operation not completed:
+                                    ;   get: key not found
+                                    ;   put: key/value not stored
+                                    ;   remove: key/value not removed
+<err>             ::= 0x02 <msg>    ; e.g. bad parameters, network/server errors
+```
+
+<Note>
+Keys are at most 255 bytes and are passed as raw binary (typically a hash). The helper may need to encode the key — for example, as a hex string — before sending it to the remote storage server. Error messages are at most 255 bytes and must be short, descriptive, and suitable for logging.
+</Note>
+
+## Server greeting
+
+When a client connects, the server immediately sends a greeting. The client must verify the protocol version and capabilities before sending any request.
+
+```text
+<greeting>        ::= <protocol_ver> <capabilities>
+<protocol_ver>    ::= 0x01          ; protocol version 1
+<capabilities>    ::= <cap_len> <cap_data>
+<cap_len>         ::= <u8>
+<cap_data>        ::= <cap>*        ; <cap_len> entries
+<cap>             ::= <cap0>
+<cap0>            ::= 0x00          ; get/put/remove/stop operations supported
+```
+
+## Requests
+
+Each request is sent from the client to the server and receives a response.
+
+<AccordionGroup>
+  <Accordion title="Get (0x00)">
+    Retrieve a value from remote storage.
+
+    ```text
+    <get_request>     ::= 0x00 <key>
+    <get_response>    ::= <ok> <value> | <noop> | <err>
+    ```
+
+    | Response | Meaning |
+    |---|---|
+    | `ok` + `value` | Key found; value follows |
+    | `noop` | Key not found |
+    | `err` | Error occurred |
+  </Accordion>
+
+  <Accordion title="Put (0x01)">
+    Store a value in remote storage.
+
+    ```text
+    <put_request>     ::= 0x01 <key> <put_flags> <value>
+    <put_flags>       ::= <u8>          ; bit 0 (LSB): overwrite=1, other bits ignored
+    <put_response>    ::= <ok> | <noop> | <err>
+    ```
+
+    | Response | Meaning |
+    |---|---|
+    | `ok` | Value stored successfully |
+    | `noop` | Value was not stored (e.g. overwrite flag not set and key exists) |
+    | `err` | Error occurred |
+  </Accordion>
+
+  <Accordion title="Remove (0x02)">
+    Delete a value from remote storage.
+
+    ```text
+    <remove_request>  ::= 0x02 <key>
+    <remove_response> ::= <ok> | <noop> | <err>
+    ```
+
+    | Response | Meaning |
+    |---|---|
+    | `ok` | Value removed successfully |
+    | `noop` | Key was not found |
+    | `err` | Error occurred |
+  </Accordion>
+
+  <Accordion title="Stop (0x03)">
+    Instruct the server to shut down and exit immediately, without waiting for ongoing client operations to complete.
+
+    ```text
+    <stop_request>    ::= 0x03
+    <stop_response>   ::= <ok>
+    ```
+
+    <Note>
+    The connection may be closed before the `ok` response can be read. Clients should handle this case gracefully.
+    </Note>
+  </Accordion>
+</AccordionGroup>
+
+## Request/response summary
+
+| Request | Opcode | Sent by | Response codes |
+|---|---|---|---|
+| Get | `0x00` | client | `ok` + value, `noop`, `err` |
+| Put | `0x01` | client | `ok`, `noop`, `err` |
+| Remove | `0x02` | client | `ok`, `noop`, `err` |
+| Stop | `0x03` | client | `ok` (may not arrive) |

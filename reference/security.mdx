@@ -1,0 +1,160 @@
+---
+title: "ccache security considerations"
+description: "ccache security model: cache integrity checksums, file permissions, directory config validation, safe_dirs, and authentication for remote storage backends."
+---
+
+Ccache is designed for build performance, not as a security boundary. Understanding its security model helps you deploy it safely, especially when sharing a cache across multiple users or machines.
+
+## Cache integrity
+
+Ccache protects cached data against silent corruption using two different algorithms:
+
+- **XXH3 (128-bit)** — checksums stored with each cache entry to detect corruption on read
+- **BLAKE3 (160-bit)** — used to compute cache lookup keys
+
+If cached data is corrupted on disk (for example, due to hardware failure, a buggy filesystem driver, or a partial write), the XXH3 checksum mismatch is detected and the corrupted entry is not returned.
+
+<Warning>
+Corruption detection does not prevent a bad object file from entering the cache in the first place. If a buggy compiler, a bad `prefix_command` wrapper, or faulty hardware produces incorrect output, ccache stores and returns that incorrect result on subsequent cache hits.
+</Warning>
+
+**Possible causes of bad cached results:**
+
+- Bad hardware (disk drive, disk controller, memory)
+- Buggy drivers or filesystems
+- A misconfigured or buggy `prefix_command` or compiler wrapper
+- Compiler bugs
+
+**Recovery:**
+
+If you suspect a specific object file is bad, rebuild it and force ccache to store a fresh result:
+
+```sh
+rm bad-object.o
+CCACHE_RECACHE=1 make bad-object.o
+```
+
+If the problem is widespread, clear the entire cache:
+
+```sh
+ccache -C
+```
+
+<Note>
+There are no known reproducible cases of ccache itself producing incorrect object files. If you find one, please report it.
+</Note>
+
+## File permissions
+
+### Hard link mode
+
+When `hard_link = true`, ccache stores and retrieves object files using hard links rather than copies. Since all hard links to a file share its content, ccache makes cached object files **read-only** as a safety measure (since version 4.0).
+
+A basic integrity check verifies that hard-linked object files have the expected size. This catches accidental overwrites like `strip file.o` or `echo > file.o`, but does not detect modifications that preserve the file size.
+
+<Warning>
+Use hard link mode with caution in shared cache environments. Hard links cause all links to share modification timestamps, which can confuse timestamp-based build systems (such as `make`) and trigger unnecessary relinking when another user or build tree creates a hard link to the same cached file.
+</Warning>
+
+### Cache directory permissions
+
+Use the `umask` option to control the permissions of files written to the cache directory. This is useful when sharing a cache among multiple users in the same group:
+
+```ini
+umask = 002
+```
+
+With `umask = 002`, group members can read and write cached files. See [Sharing a cache between users](/guides/sharing-cache) for the full setup requirements.
+
+## Disabling ccache
+
+You can disable ccache at three different scopes:
+
+| Scope | Method |
+|---|---|
+| Per-invocation | Set `CCACHE_DISABLE=1` in the environment |
+| Per-file | Add the string `ccache:disable` in a comment in the first 4096 bytes of the source file |
+| System-wide | Set `disable = true` in the system config at `/etc/ccache.conf` |
+
+When a source file contains `ccache:disable`, the **"Ccache disabled"** statistics counter is incremented.
+
+<Tip>
+The per-file mechanism is useful for source files that are known to be incompatible with caching — for example, files that embed build timestamps or other volatile information that cannot be captured by `sloppiness` settings.
+</Tip>
+
+## Directory-specific configuration files
+
+Ccache searches parent directories for a `ccache.conf` file to allow per-project configuration. Before using such a file, ccache validates it:
+
+- The file must be **owned by the effective user**
+- The file must **not be world-writable**
+
+If either condition is not met, ccache aborts with an error rather than using a potentially untrusted configuration.
+
+The search stops at the first of:
+
+- A directory listed in `ceiling_dirs` (the user's home directory by default)
+- A directory containing a ceiling marker file (`.git` by default)
+- A directory owned by a different user
+- A filesystem boundary (mount point)
+
+### Unsafe options
+
+By default, a directory-specific `ccache.conf` file cannot set **unsafe options** — those that affect which commands ccache executes, which files it writes (outside of cache entries), or which remote storage it connects to.
+
+To allow a specific directory to set unsafe options, add it to `safe_dirs`:
+
+```ini
+safe_dirs = /home/user/projects/trusted-project
+```
+
+`safe_dirs` accepts:
+- `*` — any directory
+- An absolute path ending with `/*` — any subdirectory at any depth under that path
+- An absolute path without a trailing `/*` — only that exact directory
+
+<Warning>
+Adding a directory to `safe_dirs` allows `ccache.conf` files in that directory to specify commands to execute and remote storage endpoints. Only add directories you fully control and trust.
+</Warning>
+
+## Remote storage security
+
+### CRSH backend
+
+The CRSH backend communicates with a local storage helper process over a Unix socket (or Windows named pipe). There is no authentication within the CRSH IPC protocol — access to the socket is equivalent to access to the storage helper. Use filesystem permissions to restrict socket access.
+
+### HTTP backend
+
+<Note>
+HTTPS is not supported by the built-in HTTP backend. All data is transmitted in plaintext.
+</Note>
+
+Use a bearer token for HTTP authentication:
+
+```ini
+remote_storage = http://cache.example.com @bearer-token=your-token-here
+```
+
+The bearer token is sent in the `Authorization` header of every request.
+
+### Redis backend
+
+Redis credentials are embedded in the URL:
+
+```ini
+remote_storage = redis://username:password@cache.example.com:6379/0
+```
+
+<Warning>
+Redis credentials appear in plaintext in your ccache configuration file. Restrict read access to the file accordingly.
+</Warning>
+
+### File backend
+
+The `@umask` attribute controls file permissions for entries written to a file storage backend:
+
+```ini
+remote_storage = file:///shared/nfs/cache @umask=002
+```
+
+This is analogous to the local `umask` option and is useful when multiple users or machines share an NFS-backed remote cache.

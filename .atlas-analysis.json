@@ -1,0 +1,117 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "ccache",
+  "projectDescription": "A fast compiler cache that speeds up recompilation by caching previous compilations and detecting when the same compilation is being done again.",
+  "theme": "aspen",
+  "primaryColor": "#1E6FCC",
+  "lightColor": "#E8F0FB",
+  "darkColor": "#0D3F73",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Getting Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/overview",
+              "configuration/options",
+              "configuration/environment-variables"
+            ]
+          },
+          {
+            "group": "How It Works",
+            "pages": [
+              "how-it-works/caching-modes",
+              "how-it-works/hashing",
+              "how-it-works/storage"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/build-systems",
+              "guides/remote-storage",
+              "guides/sharing-cache",
+              "guides/compiler-wrappers",
+              "guides/troubleshooting"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "Command Reference",
+            "pages": [
+              "reference/cli",
+              "reference/config-options"
+            ]
+          },
+          {
+            "group": "Remote Storage",
+            "pages": [
+              "reference/remote-storage-backends",
+              "reference/storage-helper-protocol"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "reference/precompiled-headers",
+              "reference/cache-statistics",
+              "reference/security"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Dramatically speeds up recompilation via intelligent caching",
+    "Direct mode: hashes source files directly, avoiding preprocessor overhead",
+    "Depend mode: skips the preprocessor entirely for even faster cache misses",
+    "Remote storage backends: file, HTTP, Redis for team-wide cache sharing",
+    "Zstandard compression of cached objects with configurable levels",
+    "Supports GCC, Clang, MSVC, NVCC, and other compilers",
+    "Cross-platform: Linux, macOS, Windows",
+    "Cache size management with LRU eviction",
+    "Inode cache for fast repeated source file hashing",
+    "Debug mode for diagnosing cache miss reasons"
+  ],
+  "publicApiSurface": [
+    "ccache --cleanup / -c",
+    "ccache --clear / -C",
+    "ccache --show-stats / -s",
+    "ccache --zero-stats / -z",
+    "ccache --show-config / -p",
+    "ccache --get-config / -k KEY",
+    "ccache --set-config / -o KEY=VALUE",
+    "ccache --max-size / -M SIZE",
+    "ccache --max-files / -F NUM",
+    "ccache --recompress / -X LEVEL",
+    "ccache --show-compression / -x",
+    "ccache --evict-older-than AGE",
+    "ccache --evict-namespace NAMESPACE",
+    "ccache --trim-dir PATH",
+    "ccache --inspect PATH",
+    "ccache --extract-result PATH",
+    "ccache --print-stats",
+    "ccache --print-log-stats",
+    "ccache --stop-storage-helpers",
+    "CCACHE_DIR environment variable",
+    "CCACHE_CONFIGPATH environment variable",
+    "CCACHE_DISABLE / CCACHE_NODISABLE",
+    "CCACHE_REMOTE_STORAGE",
+    "Configuration file (ccache.conf) key=value format"
+  ]
+}

@@ -1,0 +1,190 @@
+---
+title: "ccache storage architecture"
+description: "How ccache stores, compresses, and evicts cached objects in its local cache and across optional remote backends like file, HTTP, and Redis."
+---
+
+ccache separates concerns between *finding* a cached result (hashing) and *storing* it. Storage operates on two levels: a local disk cache for fast access, and optional remote backends that let multiple machines share a common cache. Understanding how each layer works helps you tune cache size, compression, and remote storage for your build environment.
+
+## Local storage
+
+By default, ccache stores cached data in a local directory:
+
+| Platform | Default location |
+|---|---|
+| Linux | `~/.cache/ccache` |
+| macOS (legacy) | `~/.ccache` |
+| Windows | `%LOCALAPPDATA%\ccache` |
+
+The default cache size limit is 5 GiB with no limit on the number of files. You can change these limits with the `-M`/`--max-size` and `-F`/`--max-files` options, or the equivalent `max_size` and `max_files` configuration options. Run `ccache --show-stats` to see the current size and configured limits.
+
+### LRU eviction
+
+ccache automatically triggers cleanup after storing a new compilation result if `max_size` or `max_files` is exceeded. Cleanup removes entries in approximate least-recently-used (LRU) order, based on the modification time (mtime) of files in the cache. On a cache hit, ccache updates the mtime of the files it reads to mark them as recently used.
+
+<Note>
+  For performance, automatic cleanup only processes a subset of the cache at a time, so the oldest entries are not always removed first. The overall behavior approximates LRU across multiple cleanup cycles.
+</Note>
+
+Run `ccache --cleanup` to force a full cleanup of the entire cache, which recalculates size totals and enforces `max_size` and `max_files` across all entries. To remove entries by age rather than LRU order, use `ccache --evict-older-than AGE`.
+
+## Compression
+
+By default, ccache compresses all cached data with [Zstandard](http://zstd.net) (zstd) at compression level 1. This level is fast enough that compression rarely affects compilation throughput.
+
+Compression level behavior:
+
+| Level | Behavior |
+|---|---|
+| `0` | Choose automatically (equivalent to level 1) |
+| `1–19` | Normal compression range; higher levels compress more but are slower |
+| Negative values | Ultra-fast compression at reduced ratio |
+
+Run `ccache --show-compression` to display a breakdown of compressed and incompressible data, and the overall compression ratio. Use `ccache --recompress LEVEL` to recompress existing cache entries to a different level.
+
+<Warning>
+  Compression is automatically disabled when `file_clone` or `hard_link` is enabled, because those storage modes require unmodified file contents.
+</Warning>
+
+### Hard links
+
+When `hard_link=true`, ccache stores object files by creating hard links from the cache into the build directory. This avoids copying data on a cache hit but carries important caveats:
+
+- Files cannot be compressed.
+- All hard-linked copies share the same mtime, which can confuse build systems.
+- Running `strip` on an output file will corrupt the cached copy.
+
+### File cloning (copy-on-write)
+
+When `file_clone=true`, ccache uses filesystem copy-on-write (reflinks) to place files into the build directory. This is safe—modifying the output does not affect the cached copy—but compression is disabled and not all filesystems support reflinks.
+
+## Remote storage
+
+ccache can query one or more remote storage backends after a local miss. Configure remote storage with the `remote_storage` option.
+
+### Local and remote interaction
+
+When `remote_only` is `false` (the default):
+
+| Local | Remote | Result |
+|---|---|---|
+| miss | miss | Compile, write to local cache, write to remote |
+| miss | hit | Read from remote, write result to local cache |
+| hit | — | Read from local cache; do not write to remote [^1] |
+
+[^1]: Unless the `reshare` option is set to `true`, which causes local hits to be shared back to remote storage.
+
+When `remote_only=true`, local storage is skipped entirely:
+
+| Local | Remote | Result |
+|---|---|---|
+| — | miss | Compile, write to remote only |
+| — | hit | Read from remote only |
+
+<Note>
+  Cache statistics counters are always kept in the local cache directory, even when `remote_only=true`. Remote backends only store compilation results and manifest files.
+</Note>
+
+### Storage helper process
+
+For remote backends, ccache spawns a long-lived `ccache-storage-<scheme>` helper process that maintains persistent connections to the remote server. The helper terminates automatically after a period of inactivity (default: 10 minutes, configurable with `idle-timeout`).
+
+ccache looks for the helper in this order:
+
+1. A location specified by the `helper` property in the remote storage URL
+2. A configured libexec directory (`libexec_dirs`)
+3. Next to the ccache executable
+4. In `$PATH`
+
+If no helper is found, ccache falls back to a built-in backend implementation if one is available; otherwise it exits with an error.
+
+### Storage backends
+
+<AccordionGroup>
+  <Accordion title="file:// — shared filesystem">
+    **URL format:** `file:DIRECTORY` or `file://[HOST]DIRECTORY`
+
+    Stores data as files in a directory hierarchy, similar to the local cache. Useful for sharing a cache over NFS or a network filesystem.
+
+    ```text
+    file:/shared/nfs/ccache
+    file:///shared/nfs/ccache @umask=002 @update-mtime=true
+    file://server.example.com/shared/ccache%20folder
+    ```
+
+    <Warning>
+      ccache does not manage cleanup for file storage. Run `ccache --trim-dir` periodically to remove old entries.
+    </Warning>
+
+    Optional attributes:
+    - `@layout`: `flat` (all files in one directory) or `subdirs` (256 subdirectories, default)
+    - `@umask`: Octal integer to override the umask for cache files and directories
+    - `@update-mtime`: If `true`, update mtime of entries on read (default: `false`)
+  </Accordion>
+  <Accordion title="http:// — HTTP server">
+    **URL format:** `http://HOST[:PORT][/PATH]`
+
+    Stores data in an HTTP-compatible server using `GET`, `PUT`, and `DELETE` methods.
+
+    ```text
+    http://localhost
+    http://someusername:p4ssw0rd@example.com/cache/
+    http://localhost:8080 @layout=bazel
+    ```
+
+    <Warning>
+      Built-in HTTP support will likely be removed in a future ccache release. HTTPS is not supported by the built-in backend.
+    </Warning>
+
+    Optional attributes:
+    - `@bearer-token`: Bearer token for HTTP authorization
+    - `@keep-alive`: Keep the HTTP connection open between requests (default: `true`)
+    - `@layout`: `flat`, `subdirs` (default), or `bazel` (Bazel HTTP caching protocol format)
+    - `@header`: Add a custom HTTP header, e.g. `@header=Content-Type=application/octet-stream`
+  </Accordion>
+  <Accordion title="redis:// — Redis server">
+    **URL formats:**
+    ```text
+    redis://[[USERNAME:]PASSWORD@]HOST[:PORT][/DBNUMBER]
+    redis+unix:SOCKET_PATH[?db=DBNUMBER]
+    ```
+
+    Stores data in a Redis or Redis-compatible server. Supports both memory-based and disk-based Redis implementations. Default port is 6379, default database number is 0.
+
+    ```text
+    redis://localhost
+    redis://p4ssw0rd@cache.example.com:6379/0
+    redis+unix:/run/redis.sock
+    ```
+
+    <Note>
+      ccache does not manage cleanup for Redis storage. Configure [LRU eviction](https://redis.io/topics/lru-cache) directly in Redis.
+    </Note>
+
+    <Tip>
+      Use the `shards` property to distribute the cache across a cluster of Redis servers using Rendezvous hashing. For example: `redis://cache-*.example.com shards=a(3),b(1),c(1.5)` puts 55% of the cache on `cache-a`, 18% on `cache-b`, and 27% on `cache-c`.
+    </Tip>
+  </Accordion>
+  <Accordion title="crsh:// — external storage helper">
+    **URL format:** `crsh:IPC_ENDPOINT`
+
+    Connects to an already-running ccache storage helper process via a Unix socket or Windows named pipe. This backend is mainly useful when developing or debugging a storage helper, or in setups where the helper is started and managed externally.
+
+    ```text
+    crsh:/path/to/your.sock
+    crsh:name-of-your-pipe
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### Common remote storage properties
+
+These properties apply to all remote storage backends:
+
+| Property | Default | Description |
+|---|---|---|
+| `read-only` | `false` | Only read from this backend; do not write |
+| `request-timeout` | `10s` | Timeout for the whole request |
+| `data-timeout` | `1s` | Timeout for send/receive; resets when data transfers |
+| `idle-timeout` | `10m` | How long the helper waits before exiting on inactivity (`0s` to stay up indefinitely) |
+| `helper` | — | Override the storage helper executable path |
+| `shards` | — | Comma-separated shard names for Rendezvous hashing across a cluster |

@@ -1,0 +1,213 @@
+---
+title: "Troubleshoot ccache cache misses"
+description: "Diagnose and fix ccache cache misses using debug logging, statistics analysis, and targeted configuration changes for common miss patterns."
+---
+
+When ccache produces fewer cache hits than expected, the debug logging and statistics tools give you the information needed to identify the root cause. Most miss patterns fall into recognizable categories and have straightforward fixes.
+
+## Enable debug logging
+
+The fastest way to understand why ccache is not hitting the cache is to enable debug mode. This writes additional files next to each object file that show exactly what ccache hashed.
+
+```bash
+export CCACHE_DEBUG=1
+```
+
+Or in `ccache.conf`:
+
+```ini ccache.conf
+debug = true
+```
+
+When debug mode is active, ccache creates up to five additional files for each compiled object:
+
+| Filename | Debug level | Description |
+|---|---|---|
+| `<objectfile>.<timestamp>.ccache-input-c` | 2 | Binary input hashed by both direct and preprocessor mode |
+| `<objectfile>.<timestamp>.ccache-input-d` | 2 | Binary input hashed only by direct mode |
+| `<objectfile>.<timestamp>.ccache-input-p` | 2 | Binary input hashed only by preprocessor mode |
+| `<objectfile>.<timestamp>.ccache-input-text` | 2 | Human-readable combined diffable version of the above |
+| `<objectfile>.<timestamp>.ccache-log` | 1 | Log for this object file |
+
+The timestamp format is `<year><month><day>_<hour><minute><second>_<microsecond>`.
+
+If you only need the log and not the full binary input files, set `debug_level = 1` (or `CCACHE_DEBUGLEVEL=1`). To write debug files to a central location instead of next to each object file, set `debug_dir` (or `CCACHE_DEBUGDIR`).
+
+## Debug workflow
+
+<Steps>
+  <Step title="Enable debug mode">
+    Set `CCACHE_DEBUG=1` or add `debug = true` to your `ccache.conf`.
+  </Step>
+
+  <Step title="Run the first build">
+    Build your project as normal. This populates the cache and creates the first set of debug files.
+  </Step>
+
+  <Step title="Clean the build tree">
+    Remove compiled output so the next build has to recompile everything.
+
+    ```bash
+    make clean
+    ```
+  </Step>
+
+  <Step title="Run the second build">
+    Build again. If ccache is working, the second build should be a cache hit for every file.
+  </Step>
+
+  <Step title="Compare the input-text files">
+    For any file that was a miss on the second build, compare its `ccache-input-text` files from both runs. Differences between the files reveal what changed in the hash input:
+
+    ```bash
+    diff build1/src/foo.o.*.ccache-input-text \
+         build2/src/foo.o.*.ccache-input-text
+    ```
+
+    Review the corresponding `ccache-log` files for additional context.
+  </Step>
+</Steps>
+
+## Understanding cache statistics
+
+Run `ccache -s` (or `ccache --show-stats`) to see a summary of hit and miss rates. Use `-v` for detailed counters:
+
+```bash
+ccache --show-stats --verbose
+```
+
+Pay attention to the ratio between **direct cache hits** and **preprocessed cache hits**. A high number of preprocessed cache hits means ccache is falling back to the slower preprocessor mode instead of using the faster direct mode.
+
+## Preprocessor mode fallback
+
+ccache falls back from direct mode to preprocessor mode when certain conditions are detected. This is slower but still produces a cache hit. If you see high "preprocessed cache hits" in `ccache -s` output, investigate the following causes:
+
+<AccordionGroup>
+  <Accordion title="Time or date macros in source code">
+    If your source contains `__TIME__`, `__DATE__`, or `__TIMESTAMP__`, ccache forces preprocessor mode because the output changes with every build.
+
+    If you don't actually need the current time values, disable the special handling:
+
+    ```ini ccache.conf
+    sloppiness = time_macros
+    ```
+  </Accordion>
+
+  <Accordion title="Unsupported preprocessor options">
+    Options like `-Xpreprocessor` or most `-Wp,*` forms disable direct mode. Supported `-Wp,*` forms are limited to `-Wp,-MD,<path>`, `-Wp,-MMD,<path>`, `-Wp,-D<define>`, and `-Wp,-U<macro>`.
+
+    If your build system passes unsupported options, check the debug log to identify which option triggered the fallback.
+  </Accordion>
+
+  <Accordion title="First build after changing base_dir">
+    Changing `base_dir` invalidates all direct-mode manifests. The first build after a `base_dir` change will fall back to preprocessor mode and rebuild the manifest. Subsequent builds return to direct mode.
+  </Accordion>
+
+  <Accordion title="Include files with timestamps newer than ccache startup">
+    If an include file's modification time is newer than when ccache started (to avoid a race condition), ccache disables direct mode for that compilation. This is most common on filesystems with low timestamp granularity.
+
+    If this happens in your setup and you trust the file system state, allow ccache to skip the timestamp check:
+
+    ```ini ccache.conf
+    sloppiness = include_file_mtime,include_file_ctime
+    ```
+  </Accordion>
+
+  <Accordion title="Input file path changes">
+    If the absolute path to a source file changes between builds (for example, different build directories), it affects `__FILE__` macro expansion and causes a hash miss. Set `base_dir` to normalize paths:
+
+    ```ini ccache.conf
+    base_dir = /home
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Zero cache hits
+
+If you are getting no cache hits at all between builds of identical code, investigate these causes:
+
+<AccordionGroup>
+  <Accordion title="Time, date, or counter macros in generated code">
+    Build systems that embed timestamps or incrementing build counters into generated source files will produce a different hash on every build. Remove or stabilize the embedded values before compilation.
+  </Accordion>
+
+  <Accordion title="Cache size limits causing cleanup">
+    If the cache fills up and ccache performs a cleanup, old entries are evicted. Run `ccache -s` and check the "Cache size" and "Max cache size" fields. Increase the limit if needed:
+
+    ```bash
+    ccache --max-size=20G
+    ```
+  </Accordion>
+
+  <Accordion title="Environment differences">
+    Certain environment variables affect compilation output. If different users or CI jobs have different values for variables that influence the compiler, each will produce distinct hashes. Check your build environment for inconsistent variables.
+  </Accordion>
+</AccordionGroup>
+
+## Common error counters
+
+Run `ccache --show-stats --verbose` to see detailed error counters. The most common ones and their resolutions:
+
+<AccordionGroup>
+  <Accordion title="Multiple source files">
+    The compiler was called with multiple source files at once. ccache only supports compiling a single source file per invocation (the `-c` flag producing a single object file). Fix your build system to compile one file at a time.
+  </Accordion>
+
+  <Accordion title="Unsupported compiler option">
+    A compiler option not recognized by ccache was used. Enable debug logging (`CCACHE_DEBUG=1`) and check the `ccache-log` file to see which option triggered this.
+  </Accordion>
+
+  <Accordion title="Preprocessing failed">
+    Running the compiler with `-E` failed. This often indicates a problem with precompiled header setup. See the [precompiled headers reference](/reference/precompiled-headers) for configuration requirements.
+  </Accordion>
+
+  <Accordion title="Could not use precompiled header">
+    The preconditions for using a precompiled header were not met. This typically means missing `sloppiness` configuration. See the [precompiled headers reference](/reference/precompiled-headers) for the required settings.
+  </Accordion>
+</AccordionGroup>
+
+## Corrupt object files
+
+If a bad object file ends up in the cache (due to bad hardware, a buggy driver, or a misbehaving compiler wrapper), ccache will continue serving it on every cache hit. To fix a known-bad cached result:
+
+<Steps>
+  <Step title="Build to reproduce the bad file">
+    Let ccache serve the corrupt result into your build tree so you know which file is affected.
+  </Step>
+
+  <Step title="Remove the bad file from the build tree">
+    Delete the corrupt object file from your build output directory.
+  </Step>
+
+  <Step title="Force recompilation and recache">
+    Set `CCACHE_RECACHE=1` to bypass the cache for this file and overwrite the cached entry with a freshly compiled result:
+
+    ```bash
+    CCACHE_RECACHE=1 make path/to/bad.o
+    ```
+  </Step>
+</Steps>
+
+If you cannot identify the specific bad file, clear the entire cache:
+
+```bash
+ccache -C
+```
+
+<Note>
+`ccache -C` removes all cached results. Only use it if you cannot identify the specific corrupt entry, or if you don't mind losing all cached compilation results.
+</Note>
+
+## Performance tips
+
+<Tip>
+Place the cache directory on an SSD. The cache is I/O bound, and a fast disk reduces hit latency significantly.
+</Tip>
+
+<Tip>
+Ensure sufficient RAM so the operating system can keep frequently accessed cache files in the filesystem page cache. On machines with ample memory, repeated cache hits may read entirely from RAM.
+</Tip>
+
+<Tip>
+Use [remote storage](/guides/remote-storage) to share the cache across your team. When one developer compiles a file, everyone else benefits from the cached result.
+</Tip>

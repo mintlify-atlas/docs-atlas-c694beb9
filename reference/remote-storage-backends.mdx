@@ -1,0 +1,201 @@
+---
+title: "ccache remote storage backends"
+description: "Reference for all ccache remote storage backends: file, CRSH, HTTP, and Redis — including configuration syntax, properties, and attributes."
+---
+
+The `remote_storage` configuration option lets you connect ccache to one or more remote storage backends. By default, ccache queries the local cache directory first and falls back to remote storage on a miss, but you can set `remote_only = true` to skip local storage entirely. Cache statistics are always kept in the local cache directory — remote backends store only compilation results and manifests.
+
+## Storage helper process
+
+For most backends, ccache spawns a long-lived `ccache-storage-<scheme>` helper process that keeps remote connections alive across multiple ccache invocations, amortizing session setup cost. All ccache processes sharing the same remote storage settings share the same helper. The helper exits after a period of inactivity (controlled by `idle-timeout`).
+
+ccache searches for the helper binary in this order:
+
+1. The path specified by the `helper` property
+2. A libexec directory configured via the `libexec_dirs` option
+3. Next to the ccache executable
+4. `$PATH`
+
+If no helper is found, ccache falls back to a built-in backend if one is available, or exits with an error.
+
+## Configuration syntax
+
+A remote storage backend is specified as a URL, optionally followed by whitespace-separated properties (`key=value`) and custom backend-specific attributes (`@key=value`). Omitting `=value` is shorthand for `=true`. Values that contain `%`, `|`, or whitespace must be [percent-encoded](https://en.wikipedia.org/wiki/Percent-encoding).
+
+```text
+remote_storage = file:///shared/nfs/cache @umask=002 @update-mtime=true
+```
+
+To configure multiple backends, use indented lines:
+
+```text
+remote_storage =
+  file:///shared/nfs/one read-only
+  file:///shared/nfs/two
+```
+
+## Storage interaction
+
+The table below shows how ccache combines local and remote storage when `remote_only = false` (the default):
+
+| Local storage | Remote storage | What happens |
+|---|---|---|
+| miss | miss | Compile, write to local, write to remote |
+| miss | hit | Read from remote, write to local |
+| hit | — | Read from local, skip remote |
+
+<Note>
+When remote storage has `read-only = true`, ccache does not write to it on a miss. When `reshare` is enabled, local cache hits are also written to remote storage.
+</Note>
+
+When `remote_only = true`, local storage is skipped entirely:
+
+| Local storage | Remote storage | What happens |
+|---|---|---|
+| — | miss | Compile, write to remote |
+| — | hit | Read from remote |
+
+## Common properties
+
+These properties apply to all backends and are set without the `@` prefix.
+
+| Property | Description | Default |
+|---|---|---|
+| `data-timeout` | Timeout for send/receive data transfer; resets whenever data is received or sent | `1s` |
+| `helper` | Override the storage helper binary (filename or full path) | — |
+| `idle-timeout` | How long the helper waits after client inactivity before exiting; `0` means never exit | `10m` |
+| `read-only` | If `true`, only read from this backend — never write | `false` |
+| `request-timeout` | Timeout for the entire request | `10s` |
+| `shards` | Comma-separated list of shard names for distributing cache entries across a server cluster | — |
+
+Timeouts accept a numeric value with a suffix: `ms` (milliseconds), `s` (seconds), `m` (minutes), `h` (hours), or `d` (days).
+
+### Shards
+
+The `shards` property partitions cache entries across multiple servers using [Rendezvous hashing](https://en.wikipedia.org/wiki/Rendezvous_hashing). When set, the storage URL must contain a `*`, which ccache replaces with a shard name to form the actual URL. You can optionally assign weights to shards by appending them in parentheses — a shard with weight `w` holds `w / S` of the cache, where `S` is the sum of all weights (default weight is `1`).
+
+```text
+# 55% on cache-a, 18% on cache-b, 27% on cache-c
+http://cache-*.example.com shards=a(3),b(1),c(1.5)
+
+# 50% each
+http://example.com/* shards=alpha,beta
+```
+
+## File storage backend
+
+The file backend stores cache entries as files on disk, making it well-suited for shared NFS directories.
+
+**URL format:** `file:DIRECTORY` or `file://[HOST]DIRECTORY`
+
+`DIRECTORY` must start with `/`. `HOST` can be empty, `localhost`, or — on Windows — a server name hosting a shared folder.
+
+<Warning>
+ccache does not clean up file storage automatically. Run `ccache --trim-dir` periodically to keep storage from growing without bound.
+</Warning>
+
+**Examples:**
+
+```text
+file:/shared/nfs/directory
+file:///shared/nfs/directory @umask=002 @update-mtime=true
+file://example.com/shared/ccache%20folder
+```
+
+**Optional attributes:**
+
+| Attribute | Description | Default |
+|---|---|---|
+| `@layout` | `flat` stores all files directly in the cache directory; `subdirs` uses 256 subdirectories | `subdirs` |
+| `@umask` | Octal integer — overrides the umask for cache files and directories | — |
+| `@update-mtime` | If `true`, updates the modification time of cache entries when they are read | `false` |
+
+## CRSH storage backend
+
+The CRSH backend connects to an already-running storage helper process listening on a Unix socket or Windows named pipe, rather than spawning one itself.
+
+**URL format:** `crsh:IPC_ENDPOINT`
+
+<Tip>
+This backend is mainly useful when developing or debugging a storage helper, or in setups where the helper is started and managed externally.
+</Tip>
+
+**Examples:**
+
+```text
+crsh:/path/to/your.sock
+crsh:name-of-your-pipe
+```
+
+## HTTP storage backend
+
+<Warning>
+Built-in HTTP support will likely be removed in a future ccache release. Consider using a storage helper instead.
+</Warning>
+
+The HTTP backend stores cache entries on any HTTP-compatible server that supports `GET`, `PUT`, and `DELETE`.
+
+**URL format:** `http://HOST[:PORT][/PATH]`
+
+<Note>
+HTTPS is not supported by the built-in HTTP backend. ccache does not clean up HTTP storage automatically.
+</Note>
+
+**Examples:**
+
+```text
+http://localhost
+http://someusername:p4ssw0rd@example.com/cache/
+http://localhost:8080 @layout=bazel
+```
+
+**Optional attributes:**
+
+| Attribute | Description | Default |
+|---|---|---|
+| `@bearer-token` | Bearer token sent in the `Authorization` header | — |
+| `@keep-alive` | Keep the HTTP connection open to avoid reconnects | `true` |
+| `@layout` | URL mapping strategy: `flat`, `subdirs`, or `bazel` | `subdirs` |
+| `@header` | Add a custom HTTP header; format is `@header=Name=Value` | — |
+
+**Layout values:**
+
+- **`flat`** — appends the key directly to the URL path
+- **`subdirs`** — appends the first two key characters as a directory prefix, then the rest of the key; divides entries into 256 buckets
+- **`bazel`** — stores entries under `/ac/` as 64 hex digits, compatible with the Bazel HTTP caching protocol
+
+<Note>
+When using `@layout=bazel`, you may need to disable action cache verification on the server side, since ccache entries are not valid Bazel action result metadata.
+</Note>
+
+## Redis storage backend
+
+<Warning>
+Built-in Redis support will likely be removed in a future ccache release. Consider using a storage helper instead.
+</Warning>
+
+The Redis backend stores cache entries in a [Redis](https://redis.io) or Redis-compatible server. Both memory-based and disk-based Redis implementations work. Redis manages its own cleanup via [LRU eviction configuration](https://redis.io/topics/lru-cache).
+
+**URL formats:**
+
+```text
+redis://[[USERNAME:]PASSWORD@]HOST[:PORT][/DBNUMBER]
+redis+unix:SOCKET_PATH[?db=DBNUMBER]
+redis+unix://[[USERNAME:]PASSWORD@localhost]SOCKET_PATH[?db=DBNUMBER]
+```
+
+`PORT` defaults to `6379`. `DBNUMBER` defaults to `0`.
+
+**Examples:**
+
+```text
+redis://localhost
+redis://p4ssw0rd@cache.example.com:6379/0
+redis+unix:/run/redis.sock
+redis+unix:///run/redis.sock
+redis+unix://p4ssw0rd@localhost/run/redis.sock?db=0
+```
+
+<Tip>
+You can spread Redis cache entries across a cluster by combining multiple Redis URLs with the `shards` property. See [Shards](#shards) above.
+</Tip>

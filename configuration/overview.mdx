@@ -1,0 +1,148 @@
+---
+title: "Configuring ccache"
+description: "How ccache reads and merges config from six priority layers, config file syntax, boolean value semantics, and how to disable ccache per-file or globally."
+---
+
+ccache is configured through a layered system of config files and environment variables. When ccache starts, it merges settings from multiple sources in a defined priority order — higher-priority sources override lower ones. This means you can set project-level overrides in a directory-specific file without touching your global config, or use environment variables to temporarily change behavior for a single build.
+
+## Priority order
+
+ccache processes configuration from highest to lowest priority:
+
+1. **Command-line `KEY=VALUE` settings** — passed directly on the ccache invocation
+2. **Environment variables** starting with `CCACHE_`
+3. **Directory-specific config file** — a `ccache.conf` found by searching upward from the current working directory
+4. **Cache-specific config file** — typically `~/.config/ccache/ccache.conf` or `~/.ccache/ccache.conf`
+5. **System-wide config file** — `/etc/ccache.conf` (or `/usr/local/etc/ccache.conf`)
+6. **Compile-time defaults**
+
+```bash
+# Command-line KEY=VALUE overrides everything else
+ccache debug=true compiler_check="%compiler% --version" gcc -c example.c
+```
+
+<Note>
+If `CCACHE_CONFIGPATH` is set, it specifies the only configuration file that ccache reads. Environment variables and command-line settings still apply, but the directory-specific, cache-specific, and system-wide config files are all ignored.
+</Note>
+
+## Cache-specific config file
+
+The cache-specific config file stores your personal cache settings. ccache determines its location using the following rules.
+
+<AccordionGroup>
+  <Accordion title="Linux and macOS">
+    ccache checks these locations in order:
+
+    1. `CCACHE_CONFIGPATH` if set
+    2. `$CCACHE_DIR/ccache.conf` if `CCACHE_DIR` is set
+    3. `<cache_dir>/ccache.conf` if `cache_dir` is set in the system config
+    4. `$HOME/.ccache/ccache.conf` if that legacy directory exists
+    5. `$XDG_CONFIG_HOME/ccache/ccache.conf` if `XDG_CONFIG_HOME` is set
+    6. `$HOME/Library/Preferences/ccache/ccache.conf` (macOS) or `$HOME/.config/ccache/ccache.conf` (other systems)
+  </Accordion>
+  <Accordion title="Windows">
+    ccache checks these locations in order:
+
+    1. `CCACHE_CONFIGPATH` if set
+    2. `%CCACHE_DIR%/ccache.conf` if `CCACHE_DIR` is set
+    3. `<cache_dir>\ccache.conf` if `cache_dir` is set in the system config (system-wide config is `%ALLUSERSPROFILE%\ccache\ccache.conf`, typically `C:\ProgramData\ccache\ccache.conf`)
+    4. `%USERPROFILE%\.ccache\ccache.conf` if that legacy directory exists
+    5. `%LOCALAPPDATA%\ccache\ccache.conf` if it exists
+    6. `%APPDATA%\ccache\ccache.conf`
+  </Accordion>
+</AccordionGroup>
+
+## Directory-specific config file
+
+ccache searches for a `ccache.conf` file starting from the current working directory and walking up through parent directories. The search stops when it reaches any of the following:
+
+- A directory listed in `ceiling_dirs` (defaults to the user's home directory)
+- A directory containing a ceiling marker file or directory (defaults to `.git`)
+- A directory owned by a different user
+- A filesystem boundary (mount point)
+
+The found file must be owned by the effective user and must not be world-writable — otherwise ccache aborts with an error.
+
+<Warning>
+By default, directory-specific config files cannot set "unsafe options" — those that affect which commands to execute, which files to write (other than cache entries), or which remote storage to use. To allow unsafe options from a specific directory, add it to the `safe_dirs` config option.
+</Warning>
+
+## Configuration file syntax
+
+Config files use a simple `key = value` format. Lines starting with `#` are comments. Blank lines and whitespace around keys and values are ignored.
+
+```text
+# Set maximum cache size to 10 GB:
+max_size = 10GB
+```
+
+### Multi-line values
+
+Values can span multiple lines using indentation. Any line that starts with whitespace is treated as a continuation of the previous value. Comments and blank lines within a multi-line value are skipped.
+
+```text
+ignore_options =
+  -Wall
+  -Wextra
+  # This is a comment within the value
+  -pedantic
+# This ends the multi-line value
+compiler = gcc
+```
+
+This is equivalent to:
+
+```text
+ignore_options = -Wall -Wextra -pedantic
+compiler = gcc
+```
+
+### Environment variable expansion
+
+All configuration values support environment variable expansion using POSIX-style syntax:
+
+```text
+base_dir = /home/$USER/projects
+debug_dir = ${HOME}/ccache-debug
+```
+
+Use `$$` to produce a literal `$` character.
+
+## Boolean values
+
+Boolean options behave differently in config files versus environment variables.
+
+In a **config file**, boolean options must be set to the string `true` or `false`:
+
+```text
+compression = true
+debug = false
+```
+
+In **environment variables**, the semantics are:
+
+- A set variable (even set to the empty string) means `true`
+- An unset variable means `false`
+- The values `0`, `false`, `disable`, and `no` (case-insensitive) are treated as errors to prevent surprises
+
+Each boolean environment variable also has a negated `CCACHE_NO*` form. For example, `CCACHE_COMPRESS` forces compression on, and `CCACHE_NOCOMPRESS` forces it off.
+
+## Disabling ccache
+
+To bypass the cache entirely for all invocations:
+
+```bash
+# Via config file
+disable = true
+
+# Via environment variable
+export CCACHE_DISABLE=1
+```
+
+You can also disable ccache for a specific source file by adding the string `ccache:disable` in a comment within the first 4096 bytes of the file:
+
+```c
+// ccache:disable
+```
+
+When disabled via source comment, the `Ccache disabled` statistics counter is incremented.

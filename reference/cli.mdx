@@ -1,0 +1,95 @@
+---
+title: "ccache CLI command reference"
+description: "Complete reference for every ccache command-line flag, covering cache management, statistics, compression, remote storage trimming, and scripting options."
+---
+
+ccache accepts command-line options only when invoked directly as `ccache`. When ccache masquerades as the compiler, use the normal compiler options — ccache passes them through transparently.
+
+## Synopsis
+
+```
+ccache [ccache options]
+ccache [KEY=VALUE ...] compiler [compiler options]
+compiler [compiler options]
+```
+
+The first form runs ccache's own commands (cleanup, statistics, config management, etc.). The second form invokes the compiler with optional inline config overrides. The third form is masquerade mode, where a symlink named after the compiler (e.g. `gcc`) points to the ccache binary.
+
+## Common options
+
+These options control cache management, statistics, and configuration.
+
+| Flag | Long form | Description |
+|------|-----------|-------------|
+| `-c` | `--cleanup` | Remove not recently used cached files until file count and size limits are met. Also recalculates file count and size totals. Normally not needed — ccache manages limits automatically at runtime. Useful if you have manually modified cache contents or suspect size statistics are inaccurate. |
+| `-C` | `--clear` | Clear the entire cache, removing all cached files while keeping the configuration file. |
+| | `--config-path PATH` | Operate on config file `PATH` instead of the default. Equivalent to temporarily setting `CCACHE_CONFIGPATH`. |
+| `-d PATH` | `--dir PATH` | Operate on cache directory `PATH` instead of the default. Equivalent to temporarily setting `CCACHE_DIR`. For example: `ccache -d /shared/ccache -s` shows statistics for a shared cache. |
+| | `--evict-namespace NAMESPACE` | Remove all files belonging to the given namespace from the cache. See the `namespace` configuration option. |
+| | `--evict-older-than AGE` | Remove files used less recently than `AGE`. `AGE` must be an unsigned integer followed by `d` (days) or `s` (seconds) — for example, `7d` or `3600s`. Can be combined with `--evict-namespace` to scope the operation to a single namespace. |
+| `-h` | `--help` | Print a summary of all command-line options. |
+| `-F NUM` | `--max-files NUM` | Set the maximum number of files allowed in the cache to `NUM`. Use `0` for no limit. The value is saved to the configuration file and applies to all future compilations. |
+| `-M SIZE` | `--max-size SIZE` | Set the maximum cache size. `SIZE` is a number followed by an optional suffix: `kB`, `MB`, `GB`, `TB` (decimal) or `KiB`, `MiB`, `GiB`, `TiB` (binary). Default suffix is `GiB`. Use `0` for no limit. Saved to config and applies to future compilations. |
+| `-X LEVEL` | `--recompress LEVEL` | Recompress the cache to the specified Zstandard level. `LEVEL` is an integer (same semantics as `compression_level`) or the special value `uncompressed`. Only files currently compressed at a different level are recompressed. This visits every file in the cache and may take a long time. |
+| `-o KEY=VALUE` | `--set-config KEY=VALUE` | Set configuration option `KEY` to `VALUE` in the configuration file. |
+| `-x` | `--show-compression` | Print compression statistics for the cache. Visits all files and may take a long time. |
+| `-p` | `--show-config` | Print all current configuration options and where each value originates: environment variable, config file, or compile-time default. |
+| | `--show-log-stats` | Print statistics counters from the stats log in human-readable format. Use `-v` once or twice for more detail. Requires `stats_log` to be configured. |
+| `-s` | `--show-stats` | Print a summary of configuration and statistics counters. Use `-v` once or twice for more detail. |
+| | `--stop-storage-helpers` | Stop any running storage helper processes immediately. Storage helpers normally exit after a period of client inactivity on their own. |
+| | `--threads THREADS` | Use up to `THREADS` threads for threaded operations. Defaults to one thread per CPU. |
+| `-v` | `--verbose` | Increase verbosity. Can be given multiple times — for example, `-vv` for even more detail with `--show-stats`. |
+| `-V` | `--version` | Print version and copyright information. |
+| `-z` | `--zero-stats` | Reset all statistics counters to zero. Does not affect configuration options. |
+
+## Options for remote file-based storage
+
+These options are for managing remote file-based storage directories — for example, an NFS share used as a shared cache by multiple machines.
+
+<Warning>
+Do not use `--trim-dir` on your local cache directory. To trim the local cache to a size limit, use `CCACHE_MAXSIZE=SIZE ccache -c` instead.
+</Warning>
+
+| Flag | Description |
+|------|-------------|
+| `--trim-dir PATH` | Remove least-recently-used files from directory `PATH` until its total size is at or below the limit set by `--trim-max-size`. |
+| `--trim-max-size SIZE` | Set the maximum allowed size for `--trim-dir`. Uses the same suffix format as `--max-size` (`kB`, `MB`, `GB`, `GiB`, etc.). Use `0` for no limit. |
+| `--trim-method METHOD` | Choose the method used to determine recency when trimming. `atime` (default) uses the file access timestamp; `mtime` uses the file modification timestamp. |
+| `--trim-recompress LEVEL` | Recompress files to the given Zstandard level while trimming with `--trim-dir`. `LEVEL` is an integer or `uncompressed`. Only files at a different compression level are recompressed. |
+
+## Options for scripting or debugging
+
+These options produce machine-readable output or expose internal ccache data. They are primarily useful for build system integration, CI pipelines, and debugging unexpected cache behavior.
+
+| Flag | Long form | Description |
+|------|-----------|-------------|
+| | `--checksum-file PATH` | Print the XXH3 (128-bit) checksum of the file at `PATH`. Use `-` to read from standard input. |
+| | `--extract-result PATH` | Extract data stored in the result file at `PATH` into `ccache-result.*` files in the current working directory. Use `-` for standard input. Useful when investigating why ccache is behaving unexpectedly. |
+| | `--format FORMAT` | Set the output format for `--print-log-stats` and `--print-stats`. Values: `tab` (tab-separated, default) or `json`. |
+| `-k KEY` | `--get-config KEY` | Print the current value of configuration option `KEY`. |
+| | `--hash-file PATH` | Print the BLAKE3 (160-bit) hash of the file at `PATH`. Use `-` for standard input. Useful when debugging ccache's hashing behavior. |
+| | `--inspect PATH` | Print the human-readable contents of a result or manifest file at `PATH`. Use `-` for standard input. Embedded file content is not printed — use `--extract-result` to extract it. |
+| | `--print-log-stats` | Print statistics counter data from the stats log in machine-parsable format (tab-separated or JSON). See `--format`. |
+| | `--print-stats` | Print all statistics counter IDs and their current values in machine-parsable format. See `--format`. |
+| | `--print-version` | Print the version string only, with no other output. |
+
+## Extra options (compiler mode)
+
+When ccache is running as a compiler (masquerade mode or prefix mode), it passes options through to the real compiler. One ccache-specific option is available in this mode:
+
+### `--ccache-skip`
+
+Tell ccache not to interpret the next argument in any special way — pass it to the compiler as-is.
+
+ccache must parse the command line to identify input filenames (so it can determine the output object file name). Its heuristic treats any argument that names an existing file as an input filename. If a compiler option happens to match an existing filename, or if ccache recognizes an option that your compiler uses differently, `--ccache-skip` prevents misinterpretation.
+
+```bash
+# Force ccache to treat the next argument as a plain compiler option
+ccache gcc --ccache-skip -my-unusual-option -c example.c
+```
+
+<Note>
+`--ccache-skip` prevents ccache from treating the next argument as an input filename, but the argument is still included in the direct-mode hash.
+</Note>
+
+See also the `ignore_options` configuration option for a way to exclude options from hashing entirely.

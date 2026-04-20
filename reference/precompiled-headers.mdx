@@ -1,0 +1,111 @@
+---
+title: "Precompiled headers and C++ modules"
+description: "How to configure ccache to work with GCC and Clang precompiled headers (PCH) and Clang modules, including required sloppiness settings and troubleshooting."
+---
+
+Ccache has limited support for precompiled headers (PCH) with GCC and Clang, and limited support for Clang modules via the `-fmodules` option. Neither feature works out of the box — both require specific configuration to enable caching. Standard C++20 modules are not currently supported.
+
+## Precompiled headers
+
+Ccache cannot detect time macro usage or `#define` changes that affect a precompiled header, so it requires you to acknowledge these limitations explicitly via `sloppiness` before it will cache PCH-based compilations.
+
+### Configuration
+
+<Steps>
+  <Step title="Set the required sloppiness flags">
+    Add `pch_defines` and `time_macros` to your `sloppiness` setting:
+
+    ```ini
+    sloppiness = pch_defines,time_macros
+    ```
+
+    - `pch_defines` — tells ccache not to recompile when `#define` values change, since ccache cannot detect how they affect the precompiled header.
+    - `time_macros` — tells ccache not to recompile when `__DATE__`, `__TIME__`, or `__TIMESTAMP__` are used, since their values change between runs.
+
+    <Note>
+    If your build system creates header files frequently (for example, generated headers), also add `include_file_mtime` and `include_file_ctime` to avoid spurious cache misses for newly created files.
+    </Note>
+  </Step>
+
+  <Step title="Use the correct compiler invocation for your toolchain">
+    The way you include the precompiled header matters. Choose one of:
+
+    **GCC or Clang — use `-include` with the header filename:**
+
+    ```sh
+    gcc -include precompiled.h -c source.c -o source.o
+    ```
+
+    Do not use `#include "precompiled.h"` inside the source file. The filename passed to `-include` must be sufficient on its own to locate the header.
+
+    **Clang only — use `-include-pch` with the generated `.pch` file:**
+
+    ```sh
+    clang -include-pch precompiled.h.pch -c source.c -o source.o
+    ```
+
+    **GCC only — add `-fpch-preprocess` when compiling:**
+
+    ```sh
+    gcc -fpch-preprocess -include precompiled.h -c source.c -o source.o
+    ```
+  </Step>
+
+  <Step title="Disable Clang's PCH timestamp check (Clang only)">
+    Clang embeds a timestamp in PCH files and refuses to use them if the timestamp doesn't match. Add `-fno-pch-timestamp` when generating the PCH to disable this check:
+
+    ```sh
+    clang -fno-pch-timestamp -x c-header precompiled.h -o precompiled.h.pch
+    ```
+  </Step>
+</Steps>
+
+### Large PCH files: `pch_external_checksum`
+
+Hashing a large precompiled header on every compilation adds measurable overhead. If your PCH file is large, enable `pch_external_checksum`:
+
+```ini
+pch_external_checksum = true
+```
+
+When this option is set and ccache finds a PCH file, it looks for a sidecar file with a `.sum` extension (for example, `precompiled.h.gch.sum`). If found, ccache hashes that small file instead of the PCH itself. You are responsible for generating the `.sum` file and keeping it up to date when the PCH changes.
+
+### Troubleshooting
+
+<Warning>
+Without the correct sloppiness configuration and compiler flags, ccache falls back to the non-precompiled header if one is available. If no fallback exists, compilation fails and ccache records a **"Preprocessing failed"** or **"Could not use precompiled header"** statistic counter.
+</Warning>
+
+- **"Could not use precompiled header" in stats** — the preconditions for PCH use were not met. Check that `sloppiness` includes `pch_defines,time_macros` and that your compiler invocation uses `-include` (not `#include` in source).
+- **"Preprocessing failed" in stats** — ccache attempted preprocessing as a fallback but found no non-precompiled header to fall back to.
+- **Files using `#pragma once`** — source files that rely on `#pragma once` instead of traditional include guards may cause issues when used with PCH and ccache.
+
+## C++ modules
+
+Standard C++20 modules (the `import` keyword) are **not currently supported** by ccache.
+
+### Clang modules (`-fmodules`)
+
+Ccache has limited support for Clang's proprietary module system, enabled with the `-fmodules` compiler option.
+
+**Requirements:**
+
+1. Set `sloppiness` to include `modules`:
+
+   ```ini
+   sloppiness = modules
+   ```
+
+2. Enable both direct mode and depend mode. Direct mode is on by default; enable depend mode with:
+
+   ```ini
+   depend_mode = true
+   ```
+
+**How it works:**
+
+Ccache hashes the `module.modulemap` files used during compilation but ignores Clang's binary module cache. This is safe because identical `module.modulemap` files produce compatible cached results regardless of the binary cache state.
+
+<Note>
+Preprocessor mode does not provide enough information for module support. When ccache runs the preprocessor, Clang does not expose the `module.modulemap` file paths that ccache needs to hash. Depend mode is therefore required — it cannot fall back gracefully to preprocessor mode when modules are in use. If depend mode is not enabled and the direct mode misses, a **"Could not use modules"** counter is recorded.
+</Note>

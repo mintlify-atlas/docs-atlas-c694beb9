@@ -1,0 +1,137 @@
+---
+title: "Using ccache with build systems"
+description: "Integrate ccache into CMake, Make, Autotools, and other build systems using the prefix or masquerade method to speed up compilations."
+---
+
+ccache supports two integration approaches: the **prefix method**, where you prepend `ccache` to your compiler command, and the **masquerade method**, where you create symbolic links so ccache impersonates the compiler. Most build systems support one or both approaches with minimal configuration.
+
+<Note>
+ccache only supports compiling a single source file at a time (the `-c` flag). It does not cache linking. Build systems that call the compiler for linking will simply pass those calls through.
+</Note>
+
+## Prefix method
+
+The prefix method adds `ccache` before compiler invocations. It is the simplest way to enable caching for a specific project without changing your system-wide compiler setup.
+
+```bash
+ccache gcc -c example.c
+```
+
+## Masquerade method
+
+The masquerade method creates symbolic links named after the real compiler, pointing to the ccache binary. When the build system invokes `gcc`, it actually runs ccache, which then locates and calls the real compiler.
+
+```bash
+cp ccache /usr/local/bin/
+ln -s ccache /usr/local/bin/gcc
+ln -s ccache /usr/local/bin/g++
+```
+
+On systems that don't support symbolic links, copy the ccache binary instead:
+
+```bash
+cp ccache /usr/local/bin/gcc
+cp ccache /usr/local/bin/g++
+```
+
+<Warning>
+The directory containing the ccache symlinks or copies must appear **before** the real compiler directory (typically `/usr/bin`) in your `PATH`. Otherwise the real compiler runs directly and ccache is bypassed.
+</Warning>
+
+<Warning>
+The masquerade method may conflict with other tools that use the same technique, such as distcc or scan-build. See [Using ccache with compiler wrappers](/guides/compiler-wrappers) for how to handle this.
+</Warning>
+
+<Note>
+When masquerading as Clang, ccache follows symbolic links to distinguish compiler types and applies compiler-specific behavior correctly.
+</Note>
+
+## CMake
+
+<Tabs>
+  <Tab title="Prefix method">
+    Pass the `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER` variables when configuring your project:
+
+    ```bash
+    cmake \
+      -D CMAKE_C_COMPILER_LAUNCHER=ccache \
+      -D CMAKE_CXX_COMPILER_LAUNCHER=ccache \
+      ..
+    ```
+
+    You can also set these persistently in your `CMakePresets.json` or `CMakeLists.txt`:
+
+    ```cmake
+    find_program(CCACHE_PROGRAM ccache)
+    if(CCACHE_PROGRAM)
+      set(CMAKE_C_COMPILER_LAUNCHER   "${CCACHE_PROGRAM}")
+      set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+    endif()
+    ```
+  </Tab>
+  <Tab title="Masquerade method">
+    Create ccache symlinks in a directory that precedes the real compiler in `PATH`:
+
+    ```bash
+    mkdir -p /usr/local/lib/ccache
+    ln -s /usr/bin/ccache /usr/local/lib/ccache/gcc
+    ln -s /usr/bin/ccache /usr/local/lib/ccache/g++
+    export PATH="/usr/local/lib/ccache:$PATH"
+    ```
+
+    Then configure and build normally:
+
+    ```bash
+    cmake ..
+    make
+    ```
+
+    CMake will detect the compiler by its name and ccache will intercept each invocation.
+  </Tab>
+</Tabs>
+
+## Make and Makefiles
+
+<CodeGroup>
+
+```bash prefix method
+make CC="ccache gcc" CXX="ccache g++"
+```
+
+```makefile Makefile
+CC  = ccache gcc
+CXX = ccache g++
+```
+
+</CodeGroup>
+
+## Autotools
+
+Set the compiler variables before running `./configure`:
+
+```bash
+CC="ccache gcc" CXX="ccache g++" ./configure
+make
+```
+
+Or export them so they persist across multiple commands:
+
+```bash
+export CC="ccache gcc"
+export CXX="ccache g++"
+./configure
+make
+```
+
+## Ninja
+
+Ninja reads compiler variables from the environment or from the generator (e.g. CMake). Use the CMake launcher approach above, or set the variables directly:
+
+```bash
+CC="ccache gcc" CXX="ccache g++" cmake -G Ninja ..
+ninja
+```
+
+<Tip>
+For CI environments, set `CC` and `CXX` in your pipeline's environment variables so every build job picks them up automatically without changing build scripts.
+</Tip>

@@ -1,0 +1,133 @@
+---
+title: "How to install ccache on Linux, macOS, and Windows"
+description: "Build ccache from source using CMake 3.15+ and a C++20 compiler, or install a pre-built package via apt, Homebrew, or your system package manager."
+---
+
+ccache is available as a pre-built package on most Linux distributions and macOS, and can be built from source on Linux, macOS, and Windows. Building from source gives you the latest version and full control over configuration options.
+
+## Install via package manager
+
+Pre-built packages are the fastest way to get started. Note that packages may lag behind the latest ccache release.
+
+<Tabs>
+  <Tab title="Debian / Ubuntu">
+    ```bash
+    sudo apt install ccache
+    ```
+  </Tab>
+  <Tab title="macOS (Homebrew)">
+    ```bash
+    brew install ccache
+    ```
+  </Tab>
+  <Tab title="Fedora / RHEL">
+    ```bash
+    sudo dnf install ccache
+    ```
+  </Tab>
+  <Tab title="Windows (Chocolatey)">
+    ```bash
+    choco install ccache
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  Package manager versions may not be the latest release. To get the newest features and fixes, build from source.
+</Note>
+
+## Build from source
+
+### Prerequisites
+
+**Required:**
+
+- CMake 3.15 or newer
+- A C++20 compiler
+- A C99 compiler
+
+**Required libraries:**
+
+| Library | Notes |
+|---|---|
+| [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) | Bundled version used if missing locally |
+| [fmt](https://fmt.dev) | Bundled version used if missing locally |
+| [tl-expected](https://github.com/TartanLlama/expected) | Bundled version used if missing locally |
+| [xxhash](https://github.com/Cyan4973/xxHash) | Downloaded if missing locally |
+| [Zstandard](https://github.com/facebook/zstd) | Downloaded if missing locally |
+
+**Optional libraries:**
+
+| Library | Purpose | Disable with |
+|---|---|---|
+| [cpp-httplib](https://github.com/yhirose/cpp-httplib) | HTTP storage backend | `-D HTTP_STORAGE_BACKEND=OFF` |
+| [hiredis](https://github.com/redis/hiredis) | Redis storage backend | `-D REDIS_STORAGE_BACKEND=OFF` |
+| [doctest](https://github.com/doctest/doctest) | Running the test suite | `-D ENABLE_TESTING=OFF` |
+
+### Dependency resolution
+
+The CMake variable `DEPS` controls how ccache locates or retrieves its library dependencies:
+
+- **`AUTO`** (default) — use local system libraries if available, fall back to bundled versions, then download from the internet.
+- **`DOWNLOAD`** — use bundled versions if available, otherwise download from the internet. Dependencies are linked statically.
+- **`LOCAL`** — use local system libraries if available, fall back to bundled versions. Never downloads from the internet.
+
+### Build steps
+
+<Steps>
+  <Step title="Create a build directory">
+    ```bash
+    mkdir build
+    cd build
+    ```
+  </Step>
+  <Step title="Configure with CMake">
+    ```bash
+    cmake -D CMAKE_BUILD_TYPE=Release ..
+    ```
+
+    Common configuration options:
+
+    | Option | Description |
+    |---|---|
+    | `-D CMAKE_INSTALL_PREFIX=/usr` | Set the installation directory |
+    | `-D CMAKE_INSTALL_SYSCONFDIR=/etc` | Set the system config file location |
+    | `-D CMAKE_PREFIX_PATH=/some/path` | Search for libraries in a custom location |
+    | `-D STATIC_LINK=ON` | Link all libraries statically (default on Windows) |
+    | `-D DEPS=DOWNLOAD` | Force downloading all dependencies |
+  </Step>
+  <Step title="Compile">
+    ```bash
+    make
+    ```
+  </Step>
+  <Step title="Install">
+    ```bash
+    make install
+    ```
+
+    <Tip>
+      Run `sudo make install` if installing to a system directory like `/usr/local`.
+    </Tip>
+  </Step>
+  <Step title="Verify the installation">
+    ```bash
+    ccache --version
+    ```
+
+    You should see the ccache version printed to standard output.
+  </Step>
+</Steps>
+
+## Next steps
+
+With ccache installed, run your first cached compilation:
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run a cached compilation and verify it is working.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/configuration/overview">
+    Set cache size, compression level, and other options.
+  </Card>
+</CardGroup>

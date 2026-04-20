@@ -1,0 +1,124 @@
+---
+title: "Using ccache with compiler wrappers"
+description: "Combine ccache with tools like distcc or scan-build using prefix_command to preserve correct compiler identification and cache sharing."
+---
+
+Tools like distcc, scan-build, and similar compiler wrappers intercept compiler invocations to add functionality such as distributed compilation or static analysis. Using ccache alongside these tools requires care to ensure ccache hashes the real compiler rather than the wrapper, so cache results are shared correctly across different invocation methods.
+
+## Recommended approach: prefix_command
+
+The correct way to combine ccache with another compiler wrapper is to configure ccache to invoke the wrapper on your behalf using the `prefix_command` option. Ccache will prepend the wrapper to the compiler command it runs, after determining the cache key based on the real compiler.
+
+```bash
+export CCACHE_PREFIX=distcc
+```
+
+Or in `ccache.conf`:
+
+```ini ccache.conf
+prefix_command = distcc
+```
+
+With this configuration, running:
+
+```bash
+ccache gcc -c file.c
+```
+
+causes ccache to execute:
+
+```bash
+distcc gcc -c file.c
+```
+
+<Tip>
+When `prefix_command` is set, ccache skips the prefix when running the preprocessor (with `-E`), which improves performance. Use `prefix_command_cpp` if you also want the wrapper applied during preprocessing.
+</Tip>
+
+## Multiple prefix commands
+
+To chain multiple wrappers, set `prefix_command` to a space-separated list. Ccache prepends them in order:
+
+```ini ccache.conf
+prefix_command = wrapper1 wrapper2
+```
+
+This causes ccache to invoke `wrapper1 wrapper2 gcc -c file.c`.
+
+## Why not other approaches
+
+<AccordionGroup>
+  <Accordion title="Why not ccache anotherwrapper compiler args?">
+    Calling `ccache distcc gcc -c file.c` directly is not recommended. By default, ccache hashes the mtime and size of whatever binary is named as the compiler. In this case it hashes `distcc`, not `gcc`. This means:
+
+    - Upgrading `gcc` without touching `distcc` will not invalidate the cache.
+    - Results compiled with and without the wrapper will not be shared (different hash input).
+
+    If you must use this form, configure `compiler_check` to identify the real compiler through the wrapper. For example:
+
+    ```ini ccache.conf
+    compiler_check = %compiler% --version
+    ```
+  </Accordion>
+
+  <Accordion title="Why not masquerade for the wrapper?">
+    Creating a symlink named `gcc` that points to `distcc`, and calling ccache on that, has the same problem: ccache hashes the symlink target (`distcc`) instead of the real compiler. The same mtime and cache-sharing issues apply.
+  </Accordion>
+</AccordionGroup>
+
+## Wrapping the preprocessor too
+
+By default, `prefix_command` is not applied when ccache runs the preprocessor (`-E`). To apply the wrapper during preprocessing as well, set `prefix_command_cpp`:
+
+```bash
+export CCACHE_PREFIX_CPP=distcc
+```
+
+Or in `ccache.conf`:
+
+```ini ccache.conf
+prefix_command_cpp = distcc
+```
+
+## Identifying the real compiler through wrappers
+
+When the wrapper changes how compiler version information is reported, use `compiler_check` to tell ccache how to fingerprint the compiler:
+
+```ini ccache.conf
+compiler_check = %compiler% -v
+```
+
+The `%compiler%` placeholder is replaced with the actual compiler path. You can use any command whose output uniquely identifies the compiler version.
+
+## Passing arguments through ccache
+
+Use `--ccache-skip` to prevent ccache from interpreting the next argument as its own option, passing it through to the compiler unchanged:
+
+```bash
+ccache gcc --ccache-skip -some-unusual-option -c file.c
+```
+
+## Ignoring specific options
+
+Use `ignore_options` to exclude certain compiler flags from the hash. This is useful when flags vary between invocations but do not affect the compiled output:
+
+```ini ccache.conf
+ignore_options = -fbenchmark-prefix-map=* --coverage
+```
+
+Options are space-separated. A trailing `*` wildcard matches any suffix.
+
+<Warning>
+Only ignore options that genuinely do not affect the compiler output. Ignoring options that change code generation will cause incorrect cache hits and corrupt build results.
+</Warning>
+
+## Combining with scan-build
+
+Use `prefix_command` to run scan-build as a wrapper around ccache's compiler invocation:
+
+```bash
+export CCACHE_PREFIX="scan-build --use-analyzer $(which clang)"
+ccache clang -c file.c
+```
+
+This ensures ccache hashes `clang` directly and scan-build is applied during the actual compilation step.
